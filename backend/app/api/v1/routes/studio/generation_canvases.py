@@ -106,6 +106,127 @@ async def clear_card_output(canvas_id: str, card_id: str, project_id: str = '',
     return empty_response()
 
 
+@router.post('/{canvas_id}/merge-video', operation_id='canvas_merge_video')
+async def merge_canvas_video(canvas_id: str, project_id: str = '',
+                             db: AsyncSession = Depends(get_db, scope='function')):
+    """按镜头顺序用 ffmpeg 拼接画布上所有已生成的视频片段并直接返回 MP4。"""
+    import asyncio
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from urllib.parse import quote
+    from fastapi import HTTPException
+    from app.core import storage
+    from app.models.studio import FileItem
+    from app.schemas.generation_canvas import CanvasDocument
+    from app.services.generation_canvas.current_state import CanvasCurrentState
+    from app.services.generation_canvas.store import CanvasStore
+
+    store = CanvasStore(db, project_id)
+    canvas = await store.get(canvas_id)
+    document = CanvasDocument.model_validate(canvas.document)
+    outputs = await CanvasCurrentState(db, project_id).current_outputs(canvas)
+
+    # Order video cards by storyboard shot order first, then remaining video cards.
+    cards_by_id = {card.id: card for card in document.cards}
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    if document.storyboard:
+        for shot in document.storyboard.shots:
+            for cid in shot.model_card_ids:
+                c = cards_by_id.get(cid)
+                if c and c.type == 'model.video' and cid not in seen:
+                    seen.add(cid)
+                    ordered_ids.append(cid)
+    for card in document.cards:
+        if card.type == 'model.video' and card.id not in seen:
+            seen.add(card.id)
+            ordered_ids.append(card.id)
+
+    file_ids: list[str] = []
+    for cid in ordered_ids:
+        card_outs = outputs.get(cid) or []
+        vid = next((o for o in card_outs if o.modality == 'video' and o.file_id and o.available is not False), None)
+        if vid and vid.file_id:
+            file_ids.append(vid.file_id)
+
+    if not file_ids:
+        raise HTTPException(status_code=400, detail='当前画布还没有已生成的视频片段可供合成')
+
+    tmpdir = Path(tempfile.mkdtemp(prefix='jellyfish_merge_'))
+    try:
+        clip_paths: list[Path] = []
+        for idx, fid in enumerate(file_ids):
+            item = await db.get(FileItem, fid)
+            if item is None or not item.storage_key:
+                continue
+            raw = await storage.storage_backend.download_file(key=item.storage_key)
+            raw_path = tmpdir / f'raw_{idx:03d}.mp4'
+            raw_path.write_bytes(raw)
+            clip_paths.append(raw_path)
+
+        if not clip_paths:
+            raise HTTPException(status_code=400, detail='未找到可用的视频文件')
+
+        out_path = tmpdir / 'merged.mp4'
+        if len(clip_paths) == 1:
+            shutil.copyfile(clip_paths[0], out_path)
+        else:
+            # Normalize each clip (720x1280 25fps + silent audio fallback if no audio stream) so concat is 100% reliable.
+            norm_paths: list[Path] = []
+            for idx, src in enumerate(clip_paths):
+                norm = tmpdir / f'norm_{idx:03d}.mp4'
+                probe = await asyncio.to_thread(
+                    subprocess.run,
+                    ['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', str(src)],
+                    capture_output=True, text=True,
+                )
+                has_audio = bool((probe.stdout or '').strip())
+                if has_audio:
+                    cmd = [
+                        'ffmpeg', '-y', '-v', 'error', '-i', str(src),
+                        '-vf', 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=25,format=yuv420p',
+                        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+                        '-c:a', 'aac', '-ar', '44100', '-ac', '2',
+                        str(norm),
+                    ]
+                else:
+                    cmd = [
+                        'ffmpeg', '-y', '-v', 'error', '-i', str(src),
+                        '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+                        '-vf', 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=25,format=yuv420p',
+                        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+                        '-c:a', 'aac', '-shortest',
+                        str(norm),
+                    ]
+                proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True)
+                if proc.returncode != 0:
+                    raise HTTPException(status_code=500, detail=f'视频标准化失败：{proc.stderr[:200]}')
+                norm_paths.append(norm)
+
+            concat_list = tmpdir / 'list.txt'
+            concat_list.write_text('\n'.join(f"file '{p.as_posix()}'" for p in norm_paths), encoding='utf-8')
+            proc = await asyncio.to_thread(
+                subprocess.run,
+                ['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', str(concat_list), '-c', 'copy', str(out_path)],
+                capture_output=True, text=True,
+            )
+            if proc.returncode != 0:
+                raise HTTPException(status_code=500, detail=f'视频拼接失败：{proc.stderr[:200]}')
+
+        filename = f'{(document.name or "merged_scene").strip()}.mp4'
+        return FileResponse(
+            path=str(out_path),
+            media_type='video/mp4',
+            headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"},
+            background=BackgroundTask(shutil.rmtree, tmpdir, True),
+        )
+    except Exception:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+
+
 @router.get('/{canvas_id}/files', response_model=ApiResponse[CanvasFilePage], operation_id='canvas_files')
 async def get_canvas_files(canvas_id: str, project_id: str = '', media_type: FileType | None = None,
                            source_card_id: str | None = Query(None, max_length=64),

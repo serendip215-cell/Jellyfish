@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Dropdown, Space, Spin, message } from 'antd'
-import { DownOutlined, PlayCircleOutlined, StopOutlined } from '@ant-design/icons'
-import { StudioGenerationCanvasesService as Canvases, type CanvasDocument, type CanvasResolvedOutput } from '../../../services/generated'
+import { DownOutlined, DownloadOutlined, PlayCircleOutlined, StopOutlined } from '@ant-design/icons'
+import { OpenAPI, StudioGenerationCanvasesService as Canvases, type CanvasDocument, type CanvasResolvedOutput } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { activeNode } from './useGenerationCanvasRuntime'
 
@@ -57,6 +57,7 @@ export function CanvasBatchRunner({
 }) {
   const uiText = useUiText()
   const [progress, setProgress] = useState<BatchProgress>()
+  const [merging, setMerging] = useState(false)
   const stopRef = useRef(false)
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -75,6 +76,45 @@ export function CanvasBatchRunner({
 
   const pendingImages = allImages.filter(item => !(currentOutputs[item.id]?.length))
   const pendingVideos = allVideos.filter(item => !(currentOutputs[item.id]?.length))
+  const readyVideoCount = allVideos.length - pendingVideos.length
+
+  const mergeAndDownloadVideo = async () => {
+    if (merging) return
+    setMerging(true)
+    const hide = message.loading(uiText('正在用 FFmpeg 合成整场视频，请稍候…'), 0)
+    try {
+      const base = (OpenAPI.BASE || '').replace(/\/$/, '')
+      const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
+      const resp = await fetch(`${base}/api/v1/studio/generation-canvases/${encodeURIComponent(canvasId)}/merge-video${qs}`, {
+        method: 'POST',
+        credentials: 'include',
+      })
+      if (!resp.ok) {
+        let detail = uiText('视频合成失败')
+        try {
+          const err = await resp.json()
+          if (err?.detail) detail = String(err.detail)
+        } catch { /* ignore */ }
+        message.error(detail)
+        return
+      }
+      const blob = await resp.blob()
+      const url = URL.createObjectURL(blob)
+      const a = window.document.createElement('a')
+      a.href = url
+      a.download = `${(document.name || '整场成片').trim()}.mp4`
+      window.document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+      message.success(uiText('整场视频合成完成，已开始下载！'))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : uiText('视频合成请求失败'))
+    } finally {
+      hide()
+      if (mountedRef.current) setMerging(false)
+    }
+  }
 
   const runBatch = async (mode: BatchMode) => {
     if (progress) return
@@ -84,7 +124,6 @@ export function CanvasBatchRunner({
       message.warning(uiText('请先保存画布后再启动批量生成'))
       return
     }
-    // In 'all' mode, run each shot's pending image first, then all pending videos (or pair-by-pair: image -> video).
     const queue = mode === 'images'
       ? pendingImages
       : mode === 'videos'
@@ -128,7 +167,6 @@ export function CanvasBatchRunner({
           continue
         }
 
-        // Wait serially until this single GPU job finishes before submitting the next one.
         while (!stopRef.current && mountedRef.current) {
           await sleep(3000)
           if (stopRef.current || !mountedRef.current) break
@@ -146,7 +184,6 @@ export function CanvasBatchRunner({
           }
           break
         }
-        // Stop immediately on connection/server-down error instead of failing the rest of the queue.
         if (lastError && (lastError.includes('无法连接') || lastError.includes('ConnectError') || lastError.includes('502'))) {
           break
         }
@@ -171,17 +208,20 @@ export function CanvasBatchRunner({
       }))
     } else {
       message.success(uiText('批量生成全部完成：共成功 {{succeeded}} 项！', { succeeded }))
+      if (mode === 'all' && allVideos.length > 0) {
+        void mergeAndDownloadVideo()
+      }
     }
   }
 
   if (progress) {
     return (
-      <Space size={8} style={{ padding: '2px 10px', borderRadius: 999, background: 'var(--wb-inset, #f5f5f7)' }}>
+      <Space size={8} style={{ padding: '4px 12px', borderRadius: 999, background: '#eff6ff', border: '1px solid #93c5fd' }}>
         <Spin size="small" />
-        <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 13, fontWeight: 500, color: '#1d4ed8', whiteSpace: 'nowrap' }}>
           {uiText('自动生成中')} ({progress.completed + 1}/{progress.total})：{progress.currentLabel}
         </span>
-        <Button size="small" danger icon={<StopOutlined />} onClick={() => { stopRef.current = true }}>
+        <Button size="small" danger type="primary" icon={<StopOutlined />} onClick={() => { stopRef.current = true }}>
           {uiText('停止')}
         </Button>
       </Space>
@@ -203,17 +243,52 @@ export function CanvasBatchRunner({
     }] : []),
     ...(allImages.length && allVideos.length ? [{
       key: 'all',
-      label: `${uiText('一键全自动（首帧图 → 视频连跑）')}（${pendingImages.length + pendingVideos.length} ${uiText('项')}）`,
+      label: `${uiText('一键全自动（首帧图 → 视频 → 自动合成下载）')}（${pendingImages.length + pendingVideos.length} ${uiText('项')}）`,
       disabled: !(pendingImages.length + pendingVideos.length),
       onClick: () => void runBatch('all'),
     }] : []),
   ]
 
   return (
-    <Dropdown menu={{ items: menuItems }} trigger={['click']} disabled={!editable}>
-      <Button type="primary" size="small" icon={<PlayCircleOutlined />} disabled={!editable}>
-        {uiText('一键批量生成')} <DownOutlined />
-      </Button>
-    </Dropdown>
+    <Space size={8}>
+      <Dropdown menu={{ items: menuItems }} trigger={['click']} disabled={!editable}>
+        <Button
+          type="primary"
+          icon={<PlayCircleOutlined />}
+          disabled={!editable}
+          style={{
+            background: '#2563eb',
+            color: '#ffffff',
+            border: 'none',
+            fontWeight: 600,
+            height: 32,
+            padding: '0 14px',
+            borderRadius: 8,
+            boxShadow: '0 2px 8px rgba(37, 99, 235, 0.28)',
+          }}
+        >
+          {uiText('一键批量生成')} <DownOutlined />
+        </Button>
+      </Dropdown>
+      {allVideos.length > 0 && (
+        <Button
+          icon={<DownloadOutlined />}
+          loading={merging}
+          disabled={readyVideoCount === 0}
+          onClick={() => void mergeAndDownloadVideo()}
+          style={{
+            background: readyVideoCount > 0 ? '#059669' : '#f1f5f9',
+            color: readyVideoCount > 0 ? '#ffffff' : '#64748b',
+            border: readyVideoCount > 0 ? 'none' : '1px solid #cbd5e1',
+            fontWeight: 600,
+            height: 32,
+            padding: '0 12px',
+            borderRadius: 8,
+          }}
+        >
+          {uiText('合成整场视频')} ({readyVideoCount}/{allVideos.length})
+        </Button>
+      )}
+    </Space>
   )
 }

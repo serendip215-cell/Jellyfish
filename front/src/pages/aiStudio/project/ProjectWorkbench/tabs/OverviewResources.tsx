@@ -68,7 +68,7 @@ export function OverviewResources({ projectId, refresh, onOpen }: {
         </Link> : <span>{uiText("按新增时间")}</span>}
       </div>
     </div>
-    <div className="overview-recent-resources" style={{ maxHeight: 380, overflowY: 'auto', paddingRight: 4 }}>
+    <div className="overview-recent-resources">
       {loading ? <ul aria-hidden="true">{[0, 1, 2].map(slot => <li key={slot}><Skeleton avatar active title={false} paragraph={{ rows: 1 }} /></li>)}</ul>
         : recent.length ? <ul aria-label={uiText("资源预览")}>{recent.map(({ resource, category }) =>
           <li key={`${category.key}:${resource.id}`}>

@@ -182,7 +182,24 @@
   .overview-scenes-layout { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; }
   .overview-chapter-options { grid-auto-flow: row; }
   .overview-resource-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
-  .overview-recent-resources ul { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-  .overview-recent-resources button { padding: 8px; border: 1px solid #e8eef5; background: #fbfcfe; border-radius: 10px; }
-  .overview-resource-thumb, .overview-recent-resources .ant-skeleton-avatar { width: 72px; height: 56px; }
+  .overview-recent-resources { max-height: 480px; overflow-y: auto; padding-right: 8px; scrollbar-gutter: stable; }
+  .overview-recent-resources ul { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+  .overview-recent-resources button {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    border-radius: 12px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .overview-recent-resources button:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+    background: #f8fafc;
+  }
+  .overview-recent-resources strong { font-size: 14px; }
+  .overview-resource-thumb, .overview-recent-resources .ant-skeleton-avatar { width: 100%; height: 180px; border-radius: 8px; }
+  .overview-resource-thumb img { object-fit: contain; background: #f1f5f9; }
 }

@@ -6,7 +6,7 @@ import type { GraphArrange, GraphSize } from '../generationCanvas/graphLayout'
 const gap = 64
 const pairGap = 44
 const shotGap = 104
-const rowGap = 88
+const rowGap = 118
 const narrowWidth = 700
 type Frame = CanvasPoint & GraphSize
 
@@ -327,13 +327,13 @@ export function storyboardCanvasLayout(document: CanvasDocument, beforeApplicati
       let refY = leftTop
       for (const id of refIds) {
         positions[id] = { x: refX, y: refY }
-        refY += sizes[id].height + gap
+        refY += sizes[id].height + 92
       }
       const otherColRight = refIds.length ? refX - gap : -shotGap
       let otherY = leftTop
       for (const id of otherLeftIds) {
         positions[id] = { x: otherColRight - sizes[id].width, y: otherY }
-        otherY += sizes[id].height + gap
+        otherY += sizes[id].height + 84
       }
       return positions
     },

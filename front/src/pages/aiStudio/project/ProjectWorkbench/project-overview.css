@@ -177,11 +177,12 @@
     gap: 20px;
     --overview-info-height: 96px;
     --overview-scenes-height: 240px;
-    --overview-resources-height: 176px;
+    --overview-resources-height: auto;
   }
   .overview-scenes-layout { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; }
   .overview-chapter-options { grid-auto-flow: row; }
   .overview-resource-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
-  .overview-recent-resources ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .overview-resource-thumb, .overview-recent-resources .ant-skeleton-avatar { width: 88px; height: 64px; }
+  .overview-recent-resources ul { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .overview-recent-resources button { padding: 8px; border: 1px solid #e8eef5; background: #fbfcfe; border-radius: 10px; }
+  .overview-resource-thumb, .overview-recent-resources .ant-skeleton-avatar { width: 72px; height: 56px; }
 }

@@ -347,6 +347,9 @@ class TaskWorker:
                 async with self.sessions() as db:
                     snapshot, files = await load_media_inputs(db, task)
                 inp = await build_media_input(task, snapshot, files)
+                if cfg.provider == "comfyui" and task.kind == "video_generation" and task.project_id:
+                    from app.services.studio.character_voice import attach_character_voice_clone
+                    inp = await attach_character_voice_clone(self.sessions, task.project_id, inp)
                 if await self._load(task_id) is None:
                     return
                 if task.target_type == "directing_unit":

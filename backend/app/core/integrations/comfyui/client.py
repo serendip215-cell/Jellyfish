@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import io
@@ -209,6 +210,74 @@ def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0
     return text.strip()
 
 
+async def synthesize_qwen3_tts(
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str | None,
+    *,
+    ref_audio_data_url: str,
+    ref_text: str,
+    target_text: str,
+    seed: int,
+) -> tuple[str, bytes]:
+    """调用 4090 ComfyUI 上的 Qwen3-TTS 音色复刻工作流，返回生成的 WAV 远端文件名与原始字节。"""
+    headers = auth_headers(api_key)
+    root = base_url.rstrip("/")
+    wf_file = WORKFLOWS_DIR / "qwen3_tts.json"
+    if not wf_file.exists():
+        raise FileNotFoundError(f"缺少 Qwen3-TTS 工作流文件：{wf_file}")
+    template = json.loads(wf_file.read_text(encoding="utf-8"))
+    ref_remote_name, _ = await _upload_url_or_b64(client, base_url, headers, ref_audio_data_url, "voice_ref", ".wav")
+    clean_ref_text = (ref_text or "").strip()
+    values: dict[str, Any] = {
+        "{{REF_AUDIO}}": ref_remote_name,
+        "{{REF_TEXT}}": clean_ref_text,
+        "{{TARGET_TEXT}}": target_text.strip(),
+        "{{SEED}}": seed,
+        "{{X_VECTOR_ONLY}}": not bool(clean_ref_text),
+    }
+    workflow = _substitute(copy.deepcopy(template), values)
+    try:
+        resp = await client.post(f"{root}/prompt", json={"prompt": workflow, "client_id": "jellyfish_tts"}, headers=headers)
+        resp.raise_for_status()
+    except httpx.ConnectError as exc:
+        raise RuntimeError(
+            f"无法连接到 ComfyUI 服务器（{root}）：请确认 4090 实例已开机、ComfyUI 已启动且 SSH 隧道已连通"
+        ) from exc
+    prompt_id = str((resp.json() or {}).get("prompt_id") or "").strip()
+    if not prompt_id:
+        raise RuntimeError("Qwen3-TTS 语音克隆提交未返回 prompt_id")
+
+    # Poll /history/{prompt_id} up to 180s for the synthesized WAV file.
+    for _ in range(90):
+        await asyncio.sleep(2.0)
+        hist = await client.get(f"{root}/history/{prompt_id}", headers=headers)
+        hist.raise_for_status()
+        entry = (hist.json() or {}).get(prompt_id)
+        if not entry:
+            continue
+        status_info = entry.get("status") or {}
+        if str(status_info.get("status_str") or "").lower() == "error":
+            raise RuntimeError(f"Qwen3-TTS 语音克隆失败：{status_info.get('messages') or '未知错误'}")
+        outputs = entry.get("outputs") or {}
+        for node_out in outputs.values():
+            if not isinstance(node_out, dict):
+                continue
+            for item in node_out.get("audio") or []:
+                fname = item.get("filename")
+                if not fname:
+                    continue
+                qs = urlencode({"filename": fname, "subfolder": item.get("subfolder") or "", "type": item.get("type") or "output"})
+                dl = await client.get(f"{root}/view?{qs}", headers=headers)
+                dl.raise_for_status()
+                wav_bytes = dl.content
+                uploaded_name = await upload_media(client, base_url, headers, wav_bytes, f"tts_{uuid.uuid4().hex[:10]}.wav", "audio/wav")
+                return uploaded_name, wav_bytes
+        if status_info.get("completed"):
+            break
+    raise RuntimeError("Qwen3-TTS 语音克隆超时或未生成音频文件")
+
+
 async def submit_comfyui_prompt(
     client: httpx.AsyncClient,
     base_url: str,
@@ -217,10 +286,28 @@ async def submit_comfyui_prompt(
 ) -> str:
     """上传素材、注入工作流参数并提交到 ComfyUI /prompt 队列，返回 prompt_id。"""
     headers = auth_headers(api_key)
-    spec, template = resolve_workflow_spec(input_.model)
-    fps = int(spec.get("fps") or 16)
     seed = int(input_.seed) if getattr(input_, "seed", None) is not None else random.randint(1, 2**31 - 1)
     is_image = isinstance(input_, ProviderImageInput)
+    effective_model = input_.model
+
+    # Auto-clone dialogue via Qwen3-TTS and route spoken shots to InfiniteTalk (wan22-talk).
+    cloned_audio_remote: str | None = None
+    cloned_audio_bytes: bytes | None = None
+    if not is_image and not getattr(input_, "reference_audio", None) and getattr(input_, "voice_clone", None):
+        vc = input_.voice_clone
+        cloned_audio_remote, cloned_audio_bytes = await synthesize_qwen3_tts(
+            client,
+            base_url,
+            api_key,
+            ref_audio_data_url=vc["ref_audio_data_url"],
+            ref_text=vc.get("ref_text") or "",
+            target_text=vc["dialogue_text"],
+            seed=seed,
+        )
+        effective_model = "comfyui/wan22-talk"
+
+    spec, template = resolve_workflow_spec(effective_model)
+    fps = int(spec.get("fps") or 16)
     ref_count = len((input_.images or [])[:4]) if is_image else 0
     cleaned_prompt = _clean_comfyui_prompt(input_.prompt or "", is_image=is_image, ref_count=ref_count)
 
@@ -257,7 +344,12 @@ async def submit_comfyui_prompt(
             remote_name, _ = await _upload_url_or_b64(client, base_url, headers, frames_ref.last_frame, "last", ".png")
             values["{{LAST_FRAME}}"] = remote_name
         ref_audio = getattr(input_, "reference_audio", None)
-        if ref_audio:
+        if cloned_audio_remote and cloned_audio_bytes:
+            values["{{AUDIO_FILE}}"] = cloned_audio_remote
+            probed = probe_audio_duration_seconds(cloned_audio_bytes)
+            if probed and probed > 0:
+                duration_sec = probed + 0.4
+        elif ref_audio:
             remote_audio, audio_bytes = await _upload_url_or_b64(client, base_url, headers, ref_audio, "audio", ".wav")
             values["{{AUDIO_FILE}}"] = remote_audio
             probed = probe_audio_duration_seconds(audio_bytes)

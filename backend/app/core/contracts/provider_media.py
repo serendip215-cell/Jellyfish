@@ -49,6 +49,7 @@ class ProviderVideoInput(VideoGenerationInput):
     reference_videos: list[str] = Field(default_factory=list)
     reference_images: list[str] = Field(default_factory=list)
     subject_references: list[ProviderVideoSubject] = Field(default_factory=list)
+    voice_clone: dict | None = None
 
 
 class CanvasProviderVideoInput(ProviderVideoInput):

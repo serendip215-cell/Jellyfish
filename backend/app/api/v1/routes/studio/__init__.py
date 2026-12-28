@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.routes.studio import (
     chapters,
+    character_voice,
     chat_sessions,
     session_transport,
     text_trials,
@@ -42,4 +43,5 @@ router.include_router(generation_prompts.router, prefix="/generation-prompts", t
 router.include_router(generation_tasks.router, prefix="/generation-tasks", tags=["studio/generation-tasks"])
 
 router.include_router(generation_canvases.router, prefix="/generation-canvases", tags=["studio/generation-canvases"])
+router.include_router(character_voice.router, tags=["studio/character-voice"])
 router.include_router(home.router, prefix="/home", tags=["studio/home"])

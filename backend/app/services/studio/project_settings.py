@@ -97,5 +97,23 @@ async def remove_project(db: AsyncSession, project_id: str) -> None:
         canvas_ids.extend(await ensure_project_idle(db, project_id, checked_ids=canvas_ids))
         await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
+        from sqlalchemy import text
+        await db.execute(
+            text(
+                "DELETE FROM directing_division_commits "
+                "WHERE chapter_id IN (SELECT id FROM chapters WHERE project_id = :pid)"
+            ),
+            {"pid": project_id},
+        )
+        try:
+            await db.execute(
+                text(
+                    "DELETE FROM character_voices "
+                    "WHERE character_id IN (SELECT id FROM characters WHERE project_id = :pid)"
+                ),
+                {"pid": project_id},
+            )
+        except Exception:
+            pass
         await db.delete(project)
         await db.flush()

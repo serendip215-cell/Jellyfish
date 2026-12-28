@@ -470,10 +470,8 @@ class StoryboardAssembly:
                 kf_config['target_ratio'] = target_ratio
             keyframe_model = self._card(key + ':keyframe', 'model.image', sources=[evidence],
                                         model_id=keyframe_model_id, config=kf_config)
-            for source in sources:
-                self._adopt(source, 'text', keyframe_model, 'text')
             priority_rank = {'character': 0, 'scene': 1, 'place': 1, 'prop': 2}
-            max_refs = keyframe_cap.get('max_reference_images') or 3
+            max_refs = min(keyframe_cap.get('max_reference_images') or 3, 3)
             prioritized = sorted(
                 eligible_objects,
                 key=lambda obj_key: (
@@ -492,10 +490,10 @@ class StoryboardAssembly:
             ratio_hint = f'{target_ratio}竖幅' if target_ratio == '9:16' else (target_ratio or '')
             keyframe_model['prompt'] = {'segments': [
                 {'id': self._id(f'{key}:kf:intro'), 'kind': 'text',
-                 'text': f'严格保持参考图（'},
+                 'text': '将参考图（'},
                 *ref_segments,
                 {'id': self._id(f'{key}:kf:body'), 'kind': 'text',
-                 'text': f'）中的人物五官、发型、服装及场景环境完全一致。首帧静态影视剧照{f"（{ratio_hint}）" if ratio_hint else ""}：{excerpt_text}'},
+                 'text': f'）中的人物自然融入参考场景中，严格保持五官、发型、服装与场景环境一致。首帧静态影视剧照{f"（{ratio_hint}）" if ratio_hint else ""}：{excerpt_text}'},
             ]}
             self._adopt(keyframe_model, 'image', model, 'first_frame')
         elif capability and (not mode_aware or segment and segment.mode == 'subject_reference'):

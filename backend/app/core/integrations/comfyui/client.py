@@ -7,6 +7,7 @@ import copy
 import io
 import json
 import random
+import re
 import subprocess
 import tempfile
 import uuid
@@ -176,6 +177,33 @@ async def _upload_url_or_b64(
     return remote_name, raw_bytes
 
 
+def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0) -> str:
+    """Strip Jellyfish internal design/UUID metadata and format a clean visual prompt for ComfyUI."""
+    text = (raw_prompt or "").strip()
+    if not text:
+        return ""
+    slot_lines = re.findall(r"([^\n=]+?)\s*=\s*image\s*(\d+)", text)
+    if "模型正文 · 补充说明" in text:
+        text = text.split("模型正文 · 补充说明", 1)[1].strip()
+    elif text.startswith("导演设计 · 主要依据"):
+        text = re.sub(r"^导演设计 · 主要依据[\s\S]*?(?=\n\n)", "", text).strip()
+    text = re.split(r"\n\s*对象[：:]|\n\s*[^\n=]+=\s*image\s*\d+", text, maxsplit=1)[0].strip()
+    text = re.sub(r"[（(][0-9a-f]{24,36}[^）)]*[）)]", "", text).strip()
+    if is_image:
+        trimmed = re.split(r"[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:]", text, maxsplit=1)[0].strip()
+        if len(trimmed) >= 24:
+            text = trimmed
+        if ref_count >= 2:
+            if slot_lines:
+                mapping = "，".join(f"图{idx}是{label.strip()}" for label, idx in slot_lines[:ref_count])
+                prefix = f"请综合融合所有参考图生成全新电影剧照（不要直接复制单张白底棚拍照）：{mapping}。将参考图中的人物自然放进参考场景环境中，保持五官、发型、服装与环境一致。"
+            else:
+                prefix = "请综合融合所有参考图生成全新电影剧照（不要直接复制单张白底棚拍照），将参考图中的人物自然放进参考场景环境中，保持人物五官、发型、服装与环境一致。"
+            if "不要直接复制单张" not in text:
+                text = f"{prefix}\n{text}"
+    return text.strip()
+
+
 async def submit_comfyui_prompt(
     client: httpx.AsyncClient,
     base_url: str,
@@ -187,9 +215,12 @@ async def submit_comfyui_prompt(
     spec, template = resolve_workflow_spec(input_.model)
     fps = int(spec.get("fps") or 16)
     seed = int(input_.seed) if getattr(input_, "seed", None) is not None else random.randint(1, 2**31 - 1)
+    is_image = isinstance(input_, ProviderImageInput)
+    ref_count = len((input_.images or [])[:4]) if is_image else 0
+    cleaned_prompt = _clean_comfyui_prompt(input_.prompt or "", is_image=is_image, ref_count=ref_count)
 
     values: dict[str, Any] = {
-        "{{PROMPT}}": (input_.prompt or "").strip(),
+        "{{PROMPT}}": cleaned_prompt,
         "{{SEED}}": seed,
         "{{REF_IMAGE_1}}": "",
         "{{REF_IMAGE_2}}": "",

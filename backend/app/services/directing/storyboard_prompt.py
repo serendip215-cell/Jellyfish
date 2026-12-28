@@ -201,8 +201,11 @@ def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelC
     raw_text = ''.join(part.text for part in video_card.prompt.segments if part.kind == 'text').strip()
     if not raw_text:
         return
-    # Strip trailing audio-only sentence ("声音：..." / "音效：...") since a still image has no audio.
+    # Strip trailing audio-only and later-beat motion sentences so keyframe focuses on the opening static frame.
     visual_text = re.sub(r'[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$', '', raw_text).strip()
+    opening_only = re.split(r'[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:]', visual_text, maxsplit=1)[0].strip()
+    if len(opening_only) >= 24:
+        visual_text = opening_only
     if not visual_text:
         visual_text = raw_text
     if len(visual_text) > 360:
@@ -210,13 +213,13 @@ def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelC
     image_bindings = [b for b in keyframe_card.input_bindings if b.input_port == 'image']
     segments: list[dict] = []
     if image_bindings:
-        segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '严格保持参考图（'})
+        segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '将参考图（'})
         for idx, binding in enumerate(image_bindings):
             if idx > 0:
                 segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '、'})
             segments.append({'id': uuid4().hex, 'kind': 'reference', 'binding_id': binding.id})
         segments.append({'id': uuid4().hex, 'kind': 'text',
-                         'text': f'）中的人物五官、发型、服装与场景环境完全一致。本镜头首帧静态画面（写实影视剧照质感，不要出现字幕或文字）：{visual_text}'})
+                         'text': f'）中的人物自然融入参考场景中，严格保持五官、发型、服装与场景环境一致。本镜头首帧静态剧照（不要出现字幕或文字）：{visual_text}'})
     else:
         segments.append({'id': uuid4().hex, 'kind': 'text',
                          'text': f'本镜头首帧静态画面（写实影视剧照质感，不要出现字幕或文字）：{visual_text}'})

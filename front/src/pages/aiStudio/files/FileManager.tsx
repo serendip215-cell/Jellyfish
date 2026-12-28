@@ -94,6 +94,7 @@ export default function FileManager() {
   const [preview, setPreview] = useState<FileEntry | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
   const [deletingId, setDeletingId] = useState<string>()
+  const [batchDeleting, setBatchDeleting] = useState(false)
   const deleteFile = async (file: FileEntry) => {
     setDeletingId(file.id)
     try {
@@ -115,6 +116,32 @@ export default function FileManager() {
       void data.load(true)
     } finally {
       setDeletingId(undefined)
+    }
+  }
+  const deleteSelectedFiles = async () => {
+    if (!selectedIds.length || batchDeleting) return
+    setBatchDeleting(true)
+    let ok = 0
+    let skipped = 0
+    const base = (OpenAPI.BASE || '').replace(/\/$/, '')
+    try {
+      for (const id of selectedIds) {
+        const resp = await fetch(`${base}/api/v1/studio/files/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        })
+        if (resp.ok) ok += 1
+        else skipped += 1
+      }
+      if (skipped > 0) {
+        message.warning(uiText('批量删除完成：已删除 {{ok}} 个，跳过 {{skipped}} 个（正被资产或画布引用）', { ok, skipped }))
+      } else {
+        message.success(uiText('已批量删除 {{ok}} 个文件', { ok }))
+      }
+      setSelectedIds([])
+      void data.load(true)
+    } finally {
+      setBatchDeleting(false)
     }
   }
   const [focusedId, setFocusedId] = useState<string>()
@@ -190,7 +217,21 @@ export default function FileManager() {
       {batchMode && (
         <div className="file-batch-actions management-surface">
           <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
-          <Button size="small" disabled={busy} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
+          <Button size="small" disabled={busy || batchDeleting} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("全选已加载")}</Button>
+          {selected.size > 0 && <Button size="small" disabled={batchDeleting} onClick={() => setSelectedIds([])}>{uiText("取消全选")}</Button>}
+          <Popconfirm
+            title={uiText("确认批量删除选中的 {{count}} 个文件？", { count: selected.size })}
+            description={uiText("删除后无法恢复；正在被角色或画布引用的文件会自动跳过。")}
+            okText={uiText("确认删除")}
+            cancelText={uiText("取消")}
+            okButtonProps={{ danger: true }}
+            disabled={!selected.size || batchDeleting}
+            onConfirm={() => void deleteSelectedFiles()}
+          >
+            <Button size="small" danger type="primary" icon={<DeleteOutlined />} disabled={!selected.size} loading={batchDeleting}>
+              {uiText("批量删除")} ({selected.size})
+            </Button>
+          </Popconfirm>
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>

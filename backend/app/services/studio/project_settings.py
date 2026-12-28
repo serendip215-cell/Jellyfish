@@ -98,13 +98,32 @@ async def remove_project(db: AsyncSession, project_id: str) -> None:
         await clear_removed_canvas_assistant_records(db, project_id, canvas_ids)
         await retire_cover(db, project.cover_file_id)
         from sqlalchemy import text
-        await db.execute(
-            text(
-                "DELETE FROM directing_division_commits "
-                "WHERE chapter_id IN (SELECT id FROM chapters WHERE project_id = :pid)"
-            ),
-            {"pid": project_id},
-        )
+        chapter_sub = "SELECT id FROM chapters WHERE project_id = :pid"
+        seq_sub = f"SELECT id FROM directing_sequences WHERE chapter_id IN ({chapter_sub})"
+        rev_sub = f"SELECT id FROM directing_revisions WHERE sequence_id IN ({seq_sub})"
+        cleanup_statements = [
+            f"DELETE FROM directing_seam_reviews WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_cut_frames WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_cut_take_references WHERE take_id IN (SELECT id FROM directing_takes WHERE sequence_id IN ({seq_sub}))",
+            f"DELETE FROM directing_takes WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_active_cuts WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_actions WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_batch_items WHERE batch_id IN (SELECT id FROM directing_batches WHERE sequence_id IN ({seq_sub}))",
+            f"DELETE FROM directing_batches WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_repair_plans WHERE plan_revision_id IN ({rev_sub}) OR repair_revision_id IN ({rev_sub})",
+            f"DELETE FROM directing_revision_dependencies WHERE revision_id IN ({rev_sub}) OR dependency_id IN ({rev_sub})",
+            f"UPDATE directing_revisions SET parent_id = NULL WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_revisions WHERE sequence_id IN ({seq_sub})",
+            f"DELETE FROM directing_sequences WHERE chapter_id IN ({chapter_sub})",
+            f"DELETE FROM directing_division_heads WHERE chapter_id IN ({chapter_sub})",
+            f"DELETE FROM directing_division_commits WHERE chapter_id IN ({chapter_sub})",
+            f"UPDATE directing_division_versions SET base_revision_id = NULL, source_revision_id = NULL WHERE chapter_id IN ({chapter_sub})",
+            f"DELETE FROM directing_division_versions WHERE chapter_id IN ({chapter_sub})",
+            "UPDATE directing_project_styles SET parent_id = NULL WHERE project_id = :pid",
+            "DELETE FROM directing_project_styles WHERE project_id = :pid",
+        ]
+        for stmt in cleanup_statements:
+            await db.execute(text(stmt), {"pid": project_id})
         try:
             await db.execute(
                 text(

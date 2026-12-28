@@ -1,6 +1,7 @@
 """Inspect an exact storyboard draft without granting permission to apply it."""
 
 import json
+import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import ValidationError
@@ -12,20 +13,62 @@ from app.services.directing.errors import DirectingOutputError
 from app.services.generation_canvas.errors import diagnostic
 
 
+_DSML_MARKER = re.compile(r'<[｜|]DSML[｜|]')
+_DSML_CALL_BLOCK = re.compile(r'<[｜|]DSML[｜|]\s*calls>.*?(?:</[｜|]DSML[｜|]\s*calls>|\Z)', re.DOTALL)
+_JSON_RETRY_HINT = (
+    '\n\n上一次响应误触发了工具调用格式。本次禁止调用任何工具或读取文件，'
+    '只返回一个符合上述结构的 JSON 对象，不要包含标记或解释。'
+)
+
+
+def _extract_json(content):
+    """剥离代码块与误发的工具调用包装，返回可直接校验的 JSON 文本。"""
+    if not isinstance(content, str):
+        return None
+    normalized = content.strip()
+    if normalized.startswith('```') and '\n' in normalized:
+        normalized = normalized.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+    candidates = [normalized]
+    if _DSML_MARKER.search(normalized):
+        stripped = _DSML_CALL_BLOCK.sub('', normalized).strip()
+        if stripped and stripped != normalized:
+            candidates.append(stripped)
+    for candidate in candidates:
+        try:
+            json.loads(candidate)
+            return candidate
+        except ValueError:
+            continue
+    return None
+
+
+def _invoke_json(llm, messages, *, force_json: bool = False):
+    """调用模型时禁用工具调用，必要时强制 JSON 模式，避免模型返回工具协议标签。"""
+    bind = getattr(llm, 'bind', None)
+    if not callable(bind):
+        return llm.invoke(messages).content
+    options = {'tool_choice': 'none'}
+    if force_json:
+        options['response_format'] = {'type': 'json_object'}
+    return bind(**options).invoke(messages).content
+
+
 def invoke_storyboard_json(llm, inputs: dict, contract, instruction: str, error_message: str, *, include_output: bool = False, response_label: str = '审查响应'):
-    """单次调用校验 JSON，失败时将阶段和响应正文保存在技术诊断中。"""
-    response = llm.invoke([
+    """校验模型 JSON 输出，失败时将阶段和响应正文保存在技术诊断中。"""
+    messages = [
         SystemMessage(content=instruction + '\n' + json.dumps(contract.model_json_schema(), ensure_ascii=False)),
         HumanMessage(content=json.dumps(inputs, ensure_ascii=False)),
-    ])
-    content = response.content
-    if isinstance(content, str):
-        content = content.strip()
-        if content.startswith('```') and '\n' in content:
-            content = content.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+    ]
+    content = _invoke_json(llm, messages)
+    candidate = _extract_json(content)
+    if candidate is None and isinstance(content, str) and _DSML_MARKER.search(content):
+        retry_messages = [messages[0], HumanMessage(content=messages[1].content + _JSON_RETRY_HINT)]
+        content = _invoke_json(llm, retry_messages, force_json=True)
+        candidate = _extract_json(content)
+    output = candidate if candidate is not None else (content if isinstance(content, str) else '')
     try:
-        parsed = contract.model_validate_json(content)
-        return (parsed, content) if include_output else parsed
+        parsed = contract.model_validate_json(output)
+        return (parsed, output) if include_output else parsed
     except (ValidationError, TypeError) as error:
         raise DirectingOutputError(error_message, DirectingOutputDiagnostics(
             output=content if isinstance(content, str) else '',

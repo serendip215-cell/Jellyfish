@@ -648,3 +648,49 @@ def test_attempt_outcome_preserves_terminal_task_status(status, title):
     task = SimpleNamespace(id='historical', created_at=datetime(2026, 11, 17), status=status,
         input_snapshot={}, result={}, error_message=None)
     assert structure_attempt(task)['title'] == title
+
+
+class _BoundModel:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.options = []
+        self.messages = []
+
+    def bind(self, **options):
+        self.options.append(options)
+        return self
+
+    def invoke(self, messages):
+        self.messages.append(messages)
+        return SimpleNamespace(content=self.replies.pop(0))
+
+
+def _dsml_tool_call():
+    return ('<｜DSML｜ calls>\n<｜DSML｜ invoke name="read_file">\n'
+            '<｜DSML｜ parameter name="file_path" string="true">/conversation_history/x.md</｜DSML｜ parameter>\n'
+            '</｜DSML｜ invoke>\n</｜DSML｜ calls>')
+
+
+def test_review_strips_dsml_tool_call_wrapper_before_validation():
+    model = _BoundModel([_dsml_tool_call() + '\n{"issues": []}'])
+    assert review_storyboard(model, {'storyboard_draft': {'shots': []}}).issues == []
+    assert model.options == [{'tool_choice': 'none'}]
+
+
+def test_review_retries_dsml_tool_call_with_json_mode():
+    reply = _dsml_tool_call()
+    model = _BoundModel([reply, '{"issues": []}'])
+    assert review_storyboard(model, {'storyboard_draft': {'shots': []}}).issues == []
+    assert model.options == [{'tool_choice': 'none'},
+                             {'tool_choice': 'none', 'response_format': {'type': 'json_object'}}]
+    assert '禁止调用任何工具' in model.messages[1][1].content
+
+
+def test_repeated_dsml_tool_call_keeps_original_output_in_diagnostics():
+    reply = _dsml_tool_call()
+    model = _BoundModel([reply, reply])
+    with pytest.raises(DirectingOutputError) as failure:
+        review_storyboard(model, {'storyboard_draft': {'shots': []}})
+    assert failure.value.diagnostics.model_dump() == {
+        'output': reply, 'issues': ['审查响应格式无效：ValidationError'],
+    }

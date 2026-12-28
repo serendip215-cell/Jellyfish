@@ -25,6 +25,10 @@ function taskLabel(task: StoryboardTaskSummary) {
     const detail = task.stage.slice('writing_video_prompts:'.length)
     return `${uiText("正在编写视频与首帧提示词")}（第 ${detail} 镜）`
   }
+  if (task.stage?.startsWith('repairing_prompts:')) {
+    const detail = task.stage.slice('repairing_prompts:'.length)
+    return `${uiText("正在修正提示词冲突")}（第 ${detail} 镜）`
+  }
   if (task.stage === 'writing_video_prompts') return uiText("正在编写视频与首帧提示词")
   if (task.stage === 'reviewing_storyboard') return uiText("正在审查分镜连续性")
   if (task.stage === 'repairing_storyboard') return uiText("正在定向修正分镜")

@@ -1140,14 +1140,17 @@ class TaskWorker:
         write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
         video_cards = [card for card in document.cards if isinstance(card, VideoModelCard)]
         total_units = max(len(video_cards), 1)
+        is_repair = bool(checkpoint.get('review_repair') or checkpoint.get('prompt_repair') or repair_guidance)
+        base_progress, span_progress = (89, 6) if is_repair else (35, 45)
+        stage_prefix = 'repairing_prompts' if is_repair else 'writing_video_prompts'
         for index, card in enumerate(video_cards, 1):
             inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
             if findings := checkpoint.get('prompt_repair', {}).get(card.id):
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
             identity = input_identity(inputs, previous.get('generated_prompt'))
-            step_progress = 35 + int(45 * (index - 1) / total_units)
-            step_stage = f'writing_video_prompts:{index}/{total_units}'[:32]
+            step_progress = base_progress + int(span_progress * (index - 1) / total_units)
+            step_stage = f'{stage_prefix}:{index}/{total_units}'[:32]
             if identities.get(card.id) == identity and previous.get('generated_prompt'):
                 card.prompt = VideoModelCard.model_validate(previous).prompt
                 card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
@@ -1169,7 +1172,7 @@ class TaskWorker:
                 sync_keyframe_image_prompt(document, card)
             else:
                 sync_keyframe_image_prompt(document, card)
-            done_progress = 35 + int(45 * index / total_units)
+            done_progress = base_progress + int(span_progress * index / total_units)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
@@ -1186,7 +1189,9 @@ class TaskWorker:
                 checkpoint['effective_canvas'] = canvas_review_evidence(planned)
                 checkpoint['reviewed_plan_fingerprint'] = canvas_review_fingerprint(planned)
         async with self.sessions() as db:
-            if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'reviewing_storyboard', progress=85):
+            next_stage = 'rechecking_storyboard' if is_repair else 'reviewing_storyboard'
+            next_progress = 96 if is_repair else 85
+            if not await self._save_storyboard_checkpoint(db, task, checkpoint, next_stage, progress=next_progress):
                 raise DirectingOutputError('任务已取消')
         return checkpoint
 

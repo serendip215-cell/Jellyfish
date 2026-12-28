@@ -6,6 +6,10 @@ export function storyboardTaskStage(stage?: string) {
     const detail = stage.slice('writing_video_prompts:'.length)
     return `${uiText('正在编写视频与首帧提示词')}（第 ${detail} 镜）`
   }
+  if (stage.startsWith('repairing_prompts:')) {
+    const detail = stage.slice('repairing_prompts:'.length)
+    return `${uiText('正在修正提示词冲突')}（第 ${detail} 镜）`
+  }
   switch (stage) {
     case 'awaiting_storyboard_answer': return uiText('待你确认')
     case 'extracting_storyboard': return uiText('正在提取分镜草案与镜头拆分')

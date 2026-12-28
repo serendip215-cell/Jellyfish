@@ -12,6 +12,7 @@ import { GenerationCanvasGraph, type CanvasModelCardActionContext, type CanvasMo
 import type { GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useGenerationCanvasRuntime } from './useGenerationCanvasRuntime'
 import { RunPreview, RunPreviewActions } from './RunPreview'
+import { CanvasBatchRunner } from './CanvasBatchRunner'
 import { RunHistory } from './RunHistory'
 import { CanvasFiles } from './CanvasFiles'
 import { readAssistantHighlight, storeAssistantHighlight, type AssistantHighlight } from './assistantHighlight'
@@ -263,7 +264,16 @@ export function GenerationCanvasWorkspace({
         {current && <WorkbenchIconButton label={uiText("保存画布")} variant={dirty ? 'primary' : 'quiet'} icon={<SaveOutlined />} onClick={() => void save(true)} loading={saving} disabled={!ownership.editable || !!editor.recovery || editor.conflict} />}
         <div className="generation-browse-history-host">{canvasId && <CanvasHistoryControls key={scope} storageKey={`generation-canvas:${scope}`} requestLeave={requestLeave} />}</div>
       </div>
-      <div className="generation-toolbar-center" />
+      <div className="generation-toolbar-center">
+        <CanvasBatchRunner
+          projectId={projectId}
+          canvasId={canvasId}
+          document={document}
+          currentOutputs={runtime.snapshot.current_outputs}
+          editable={ownership.editable && !editor.recovery && !editor.conflict && !editor.initialApplying}
+          save={() => save(false)}
+        />
+      </div>
       <div className="canvas-toolbar-actions">
         <div ref={setPrimaryHost} className="generation-primary-host" />
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,

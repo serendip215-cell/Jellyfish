@@ -231,6 +231,21 @@ async def submit_comfyui_prompt(
         values["{{FRAMES}}"] = seconds_to_wan_frames(duration_sec, fps=fps)
 
     workflow = _substitute(copy.deepcopy(template), values)
+    # Remove unused optional LoadImage / LoadAudio nodes whose file placeholder stayed empty
+    empty_loaders = {
+        nid for nid, node in list(workflow.items())
+        if isinstance(node, dict)
+        and node.get("class_type") in {"LoadImage", "LoadAudio"}
+        and not str((node.get("inputs") or {}).get("image") or (node.get("inputs") or {}).get("audio") or "").strip()
+    }
+    for nid in empty_loaders:
+        workflow.pop(nid, None)
+    if empty_loaders:
+        for node in workflow.values():
+            if isinstance(node, dict) and isinstance(node.get("inputs"), dict):
+                for k, v in list(node["inputs"].items()):
+                    if isinstance(v, list) and v and str(v[0]) in empty_loaders:
+                        node["inputs"].pop(k, None)
     resp = await client.post(
         f"{base_url.rstrip('/')}/prompt",
         json={"prompt": workflow, "client_id": "jellyfish"},

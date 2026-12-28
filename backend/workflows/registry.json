@@ -17,8 +17,8 @@
       "name": "comfyui/wan22-talk",
       "category": "video",
       "workflow_file": "wan22_talk.json",
-      "fps": 16,
-      "description": "ComfyUI 音频驱动对口型视频 (Wan 2.2 + InfiniteTalk)"
+      "fps": 25,
+      "description": "ComfyUI 音频驱动对口型视频 (Wan 2.1 + InfiniteTalk 25fps)"
     }
   ]
 }

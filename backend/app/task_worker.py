@@ -1684,7 +1684,9 @@ class TaskWorker:
         if isinstance(error, (TimeoutError, APITimeoutError)):
             return "请求或执行超时"
         cause = error.__cause__ if isinstance(error, StorageFailure) else None
-        return f"任务处理失败：{type(cause or error).__name__}"
+        target = cause or error
+        detail = str(target).strip().replace("\n", " ")[:300]
+        return f"任务处理失败：{type(target).__name__}: {detail}" if detail else f"任务处理失败：{type(target).__name__}"
 
 
 async def main() -> None:

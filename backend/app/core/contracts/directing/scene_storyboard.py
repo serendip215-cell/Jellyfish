@@ -39,6 +39,7 @@ class StoryboardBasisObject(Contract):
     asset_id: Identity | None = None
     asset_name: str | None = None
     image_file_id: Identity | None = None
+    has_image: bool | None = None
     reference_unavailable: bool = False
     reference_state: Literal['ready', 'unassociated', 'missing', 'unavailable'] | None = None
 

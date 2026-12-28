@@ -1,0 +1,21 @@
+{
+  "_comment": "占位模板：请在 4090 ComfyUI 跑通 Wan 2.2 + InfiniteTalk 对口型后导出 API Format JSON 并替换此文件，将首帧/音频/提示词/宽高/帧数/种子改为 {{FIRST_FRAME}}、{{AUDIO_FILE}}、{{PROMPT}}、{{WIDTH}}、{{HEIGHT}}、{{FRAMES}}、{{SEED}}",
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{FIRST_FRAME}}"
+    }
+  },
+  "2": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "{{AUDIO_FILE}}"
+    }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "{{PROMPT}}"
+    }
+  }
+}

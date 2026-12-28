@@ -120,6 +120,7 @@ class VideoGenerationInput(BaseModel):
     seconds: Optional[int] = Field(None, description="时长（秒）（可选，供应商透传）")
     resolution: str | None = None
     audio: bool | None = None
+    reference_audio: Optional[str] = Field(None, description="可选参考音频（data URL / URL / base64，用于 ComfyUI 音频驱动对口型）")
     seed: Optional[int] = Field(
         None,
         ge=-1,

@@ -1,0 +1,299 @@
+"""ComfyUI 原生 HTTP 协议客户端（直连 ComfyUI 服务器，无需 OpenAI 桥接）。"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import json
+import random
+import subprocess
+import tempfile
+import uuid
+import wave
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+
+from app.core.contracts.provider_media import MediaResult, PollObservation, ProviderImageInput, ProviderVideoInput
+from app.core.integrations.comfyui.catalog import WORKFLOWS_DIR, load_workflow_registry
+
+_RATIO_DIMENSIONS: dict[str, tuple[int, int]] = {
+    "9:16": (720, 1280),
+    "16:9": (1280, 720),
+    "1:1": (1024, 1024),
+    "3:4": (768, 1024),
+    "4:3": (1024, 768),
+    "21:9": (1344, 576),
+}
+
+
+def _decode_data_url_or_b64(value: str) -> tuple[bytes, str]:
+    raw = value.strip()
+    mime = "image/png"
+    if raw.startswith("data:") and "," in raw:
+        header, payload = raw.split(",", 1)
+        mime = header[5:].split(";")[0] or mime
+        return base64.b64decode(payload), mime
+    return base64.b64decode(raw), mime
+
+
+def _ext_from_mime(mime: str, fallback: str = ".png") -> str:
+    mapping = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
+        "audio/flac": ".flac",
+        "audio/mp4": ".m4a",
+    }
+    return mapping.get(mime.lower(), fallback)
+
+
+def probe_audio_duration_seconds(raw_bytes: bytes, ext: str = ".wav") -> float | None:
+    """优先解析 WAV 头或调用 ffprobe 获取精确音频时长（秒）。"""
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE":
+        try:
+            with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
+                rate = wf.getframerate()
+                if rate > 0:
+                    return wf.getnframes() / float(rate)
+        except Exception:
+            pass
+    try:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
+            tmp.write(raw_bytes)
+            tmp.flush()
+            res = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", tmp.name],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return float(res.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def seconds_to_wan_frames(seconds: float, fps: int = 16) -> int:
+    """将秒数换算为满足 Wan 2.2 / InfiniteTalk 4n+1 规律的帧数。"""
+    raw = max(17, int(round(seconds * fps)))
+    aligned = ((raw - 1) // 4) * 4 + 1
+    return max(17, aligned)
+
+
+def resolve_workflow_spec(model_name: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """按模型名查找对应工作流模板与元信息。"""
+    target = (model_name or "").strip()
+    registry = load_workflow_registry()
+    spec = next((item for item in registry if item.get("name") == target), None)
+    if spec is None:
+        raise ValueError(f"ComfyUI 工作流未注册：{target}（请检查 backend/workflows/registry.json）")
+    wf_file = WORKFLOWS_DIR / str(spec.get("workflow_file") or "")
+    if not wf_file.exists():
+        raise ValueError(f"ComfyUI 工作流文件不存在：{wf_file.name}")
+    workflow = json.loads(wf_file.read_text(encoding="utf-8"))
+    return spec, workflow
+
+
+def _resolve_dimensions(ratio: str | None, size: str | None) -> tuple[int, int]:
+    if size and "x" in size.lower():
+        parts = size.lower().split("x", 1)
+        if parts[0].isdigit() and parts[1].isdigit():
+            return int(parts[0]), int(parts[1])
+    return _RATIO_DIMENSIONS.get(ratio or "9:16", (720, 1280))
+
+
+def _substitute(node: Any, values: dict[str, Any]) -> Any:
+    if isinstance(node, dict):
+        return {k: _substitute(v, values) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_substitute(item, values) for item in node]
+    if isinstance(node, str):
+        if node in values:
+            return values[node]
+        result = node
+        for key, val in values.items():
+            if key in result:
+                result = result.replace(key, str(val))
+        return result
+    return node
+
+
+def auth_headers(api_key: str | None) -> dict[str, str]:
+    key = (api_key or "").strip()
+    if not key or key.lower() in {"none", "empty", "comfyui"}:
+        return {}
+    return {"Authorization": f"Bearer {key}"}
+
+
+async def upload_media(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    raw_bytes: bytes,
+    filename: str,
+    mime: str,
+) -> str:
+    """上传图片或音频到 ComfyUI /upload/image 接口并返回远端文件名。"""
+    url = f"{base_url.rstrip('/')}/upload/image"
+    files = {"image": (filename, raw_bytes, mime)}
+    data = {"overwrite": "true"}
+    resp = await client.post(url, files=files, data=data, headers=headers)
+    resp.raise_for_status()
+    payload = resp.json()
+    name = payload.get("name")
+    subfolder = payload.get("subfolder") or ""
+    if not name:
+        raise ValueError("ComfyUI 上传文件未返回文件名")
+    return f"{subfolder}/{name}".lstrip("/") if subfolder else str(name)
+
+
+async def _upload_url_or_b64(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    value: str,
+    prefix: str,
+    fallback_ext: str,
+) -> tuple[str, bytes]:
+    raw_val = value.strip()
+    if raw_val.startswith("http://") or raw_val.startswith("https://"):
+        r = await client.get(raw_val)
+        r.raise_for_status()
+        raw_bytes = r.content
+        mime = r.headers.get("content-type", "").split(";")[0].strip() or "application/octet-stream"
+    else:
+        raw_bytes, mime = _decode_data_url_or_b64(raw_val)
+    ext = _ext_from_mime(mime, fallback_ext)
+    filename = f"jellyfish_{prefix}_{uuid.uuid4().hex[:10]}{ext}"
+    remote_name = await upload_media(client, base_url, headers, raw_bytes, filename, mime)
+    return remote_name, raw_bytes
+
+
+async def submit_comfyui_prompt(
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str | None,
+    input_: ProviderImageInput | ProviderVideoInput,
+) -> str:
+    """上传素材、注入工作流参数并提交到 ComfyUI /prompt 队列，返回 prompt_id。"""
+    headers = auth_headers(api_key)
+    spec, template = resolve_workflow_spec(input_.model)
+    fps = int(spec.get("fps") or 16)
+    seed = int(input_.seed) if getattr(input_, "seed", None) is not None else random.randint(1, 2**31 - 1)
+
+    values: dict[str, Any] = {
+        "{{PROMPT}}": (input_.prompt or "").strip(),
+        "{{SEED}}": seed,
+        "{{REF_IMAGE_1}}": "",
+        "{{REF_IMAGE_2}}": "",
+        "{{REF_IMAGE_3}}": "",
+        "{{REF_IMAGE_4}}": "",
+        "{{FIRST_FRAME}}": "",
+        "{{LAST_FRAME}}": "",
+        "{{AUDIO_FILE}}": "",
+    }
+
+    if isinstance(input_, ProviderImageInput):
+        width, height = _resolve_dimensions(None, input_.size)
+        values["{{WIDTH}}"] = width
+        values["{{HEIGHT}}"] = height
+        for idx, ref in enumerate((input_.images or [])[:4], 1):
+            remote_name, _ = await _upload_url_or_b64(client, base_url, headers, ref.image_url, f"ref{idx}", ".png")
+            values[f"{{{{REF_IMAGE_{idx}}}}}"] = remote_name
+    else:
+        width, height = _resolve_dimensions(input_.ratio, None)
+        values["{{WIDTH}}"] = width
+        values["{{HEIGHT}}"] = height
+        duration_sec = float(input_.seconds or 5)
+        frames_ref = input_.frame_references
+        if frames_ref and frames_ref.first_frame:
+            remote_name, _ = await _upload_url_or_b64(client, base_url, headers, frames_ref.first_frame, "first", ".png")
+            values["{{FIRST_FRAME}}"] = remote_name
+            values["{{REF_IMAGE_1}}"] = remote_name
+        if frames_ref and frames_ref.last_frame:
+            remote_name, _ = await _upload_url_or_b64(client, base_url, headers, frames_ref.last_frame, "last", ".png")
+            values["{{LAST_FRAME}}"] = remote_name
+        ref_audio = getattr(input_, "reference_audio", None)
+        if ref_audio:
+            remote_audio, audio_bytes = await _upload_url_or_b64(client, base_url, headers, ref_audio, "audio", ".wav")
+            values["{{AUDIO_FILE}}"] = remote_audio
+            probed = probe_audio_duration_seconds(audio_bytes)
+            if probed and probed > 0:
+                duration_sec = probed + 0.3
+        values["{{SECONDS}}"] = round(duration_sec, 2)
+        values["{{FRAMES}}"] = seconds_to_wan_frames(duration_sec, fps=fps)
+
+    workflow = _substitute(copy.deepcopy(template), values)
+    resp = await client.post(
+        f"{base_url.rstrip('/')}/prompt",
+        json={"prompt": workflow, "client_id": "jellyfish"},
+        headers=headers,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    prompt_id = data.get("prompt_id")
+    if not isinstance(prompt_id, str) or not prompt_id.strip():
+        raise ValueError(f"ComfyUI 提交未返回 prompt_id: {data}")
+    return prompt_id.strip()
+
+
+async def poll_comfyui_prompt(
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str | None,
+    prompt_id: str,
+    *,
+    expect_image: bool,
+) -> PollObservation:
+    """查询 ComfyUI /history/{prompt_id} 并提取图片或视频输出。"""
+    headers = auth_headers(api_key)
+    root = base_url.rstrip("/")
+    resp = await client.get(f"{root}/history/{prompt_id}", headers=headers)
+    resp.raise_for_status()
+    data = resp.json()
+    entry = data.get(prompt_id) if isinstance(data, dict) else None
+    if not entry:
+        return PollObservation("running")
+
+    status_info = entry.get("status") or {}
+    status_str = str(status_info.get("status_str") or "").lower()
+    if status_str == "error":
+        messages = status_info.get("messages") or []
+        return PollObservation("failed", failure_message=str(messages)[:500] or "ComfyUI 执行失败")
+    if status_info.get("completed") is False and status_str != "success":
+        return PollObservation("running")
+
+    outputs_map = entry.get("outputs") or {}
+    results: list[MediaResult] = []
+    target_keys = ("images",) if expect_image else ("gifs", "videos", "images")
+    for node_out in outputs_map.values():
+        if not isinstance(node_out, dict):
+            continue
+        for key in target_keys:
+            items = node_out.get(key)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict) or not item.get("filename"):
+                    continue
+                fname = str(item["filename"])
+                if not expect_image and key == "images" and not fname.lower().endswith((".mp4", ".webm", ".mov")):
+                    continue
+                query = urlencode({
+                    "filename": fname,
+                    "subfolder": item.get("subfolder") or "",
+                    "type": item.get("type") or "output",
+                })
+                results.append(MediaResult(url=f"{root}/view?{query}", headers=headers or None))
+    if not results:
+        if status_info.get("completed") or status_str == "success":
+            return PollObservation("failed", failure_message="ComfyUI 执行完成但未产生媒体输出")
+        return PollObservation("running")
+    return PollObservation("succeeded", tuple(results))

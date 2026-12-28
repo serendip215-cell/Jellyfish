@@ -1,0 +1,15 @@
+{
+  "_comment": "占位模板：请在 4090 ComfyUI 跑通 Qwen-Image-Edit 后导出 API Format JSON 并替换此文件，将提示词/参考图/宽高/种子改为 {{PROMPT}}、{{REF_IMAGE_1}}..{{REF_IMAGE_4}}、{{WIDTH}}、{{HEIGHT}}、{{SEED}}",
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{REF_IMAGE_1}}"
+    }
+  },
+  "2": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "{{PROMPT}}"
+    }
+  }
+}

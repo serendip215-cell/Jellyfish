@@ -1,0 +1,15 @@
+{
+  "_comment": "占位模板：请在 4090 ComfyUI 跑通 Wan 2.2 I2V 后导出 API Format JSON 并替换此文件，将首帧/提示词/宽高/帧数/种子改为 {{FIRST_FRAME}}、{{PROMPT}}、{{WIDTH}}、{{HEIGHT}}、{{FRAMES}}、{{SEED}}",
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{FIRST_FRAME}}"
+    }
+  },
+  "2": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "{{PROMPT}}"
+    }
+  }
+}

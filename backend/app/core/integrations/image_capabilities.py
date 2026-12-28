@@ -17,6 +17,7 @@ _IMAGE_MODES: dict[ProviderKey, tuple[ImageOperationMode, ...]] = {
     "volcengine": ("text_to_image", "reference_image"),
     "vidu": ("text_to_image", "reference_image"),
     "kling": ("text_to_image", "reference_image"),
+    "comfyui": ("text_to_image", "edit"),
 }
 
 
@@ -24,7 +25,7 @@ def resolve_image_mode(provider: ProviderKey, reference_count: int) -> ImageOper
     """选择适配器对当前参考图组合使用的操作。"""
     if not reference_count:
         return "text_to_image"
-    return "edit" if provider == "openai" else "reference_image"
+    return "edit" if provider in {"openai", "comfyui"} else "reference_image"
 
 
 def describe_image_modes(
@@ -195,6 +196,10 @@ def resolve_image_capability(*, provider: ProviderKey, model: str | None) -> Ima
         from app.core.integrations.kling.image_capabilities import resolve_kling_image_capability
 
         return resolve_kling_image_capability(model)
+    if provider == "comfyui":
+        from app.core.integrations.comfyui.capabilities import resolve_comfyui_image_capability
+
+        return resolve_comfyui_image_capability(model)
     if provider != "volcengine":
         raise ModelProviderConfigurationError(f"Unsupported image provider: {provider!r}")
     from app.core.integrations.volcengine.image_capabilities import resolve_volcengine_image_capability

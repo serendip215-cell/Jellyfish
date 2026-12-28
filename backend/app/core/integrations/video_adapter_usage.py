@@ -10,6 +10,8 @@ def resolve_video_adapter_usage(*, provider: ProviderKey, model: str | None) -> 
     """返回当前代码可映射的用途；不验证输入、不保证远端接受该模型。"""
     if provider == "openai":
         return VideoAdapterUsage(("key_frame", "first_frame", "last_frame"), (), True)
+    if provider == "comfyui":
+        return VideoAdapterUsage(("first_frame", "last_frame"), (), True)
     if provider == "kling":
         name = (model or "").strip().lower()
         if name in {"kling-4.0", "kling-4.0-flash"}:

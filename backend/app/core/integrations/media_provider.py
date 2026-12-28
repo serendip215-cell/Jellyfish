@@ -13,6 +13,7 @@ from app.core.contracts.provider_media import (
     REMOTE_TASK_ACCESS_STATUSES, MediaModelProvider, MediaResult, PollObservation, ProviderImageInput, ProviderVideoInput, RemoteCancellation,
     RemoteTaskReference,
 )
+from app.core.integrations.comfyui.client import poll_comfyui_prompt, submit_comfyui_prompt
 from app.core.integrations.image_capabilities import prepare_image_options
 from app.core.integrations.kling import omni as kling_omni
 from app.core.integrations.kling.task_api import extract_task_id, find_task, normalize_video_state, unwrap_video_task
@@ -27,6 +28,7 @@ from app.core.integrations.volcengine.images import build_volcengine_image_gener
 _DEFAULT_URLS = {
     "openai": "https://api.openai.com/v1", "volcengine": "https://ark.cn-beijing.volces.com/api/v3",
     "vidu": "https://api.vidu.cn", "kling": "https://api-beijing.klingai.com",
+    "comfyui": "http://127.0.0.1:8188",
 }
 _KLING_OFFICIAL_HOSTS = {"api.klingai.com", "api-beijing.klingai.com", "api-singapore.klingai.com"}
 
@@ -98,6 +100,11 @@ class MediaProvider:
         self, input_: ProviderImageInput | ProviderVideoInput, *, external_task_id: str | None = None,
     ) -> RemoteTaskReference | tuple[MediaResult, ...]:
         """异步接口返回远端 ID，同步图片返回结果；任何失败都不重试提交。"""
+        if self.config.provider == "comfyui":
+            base = self.config.base_url or _DEFAULT_URLS["comfyui"]
+            prompt_id = await submit_comfyui_prompt(self.client, base, self.config.api_key, input_)
+            kind = "video_generation" if isinstance(input_, ProviderVideoInput) else "image_generation"
+            return RemoteTaskReference(kind, prompt_id)
         response = await self.submit_once(input_, external_task_id=external_task_id)
         kling = self.config.provider == "kling"
         omni = isinstance(input_, ProviderVideoInput) and kling_omni.uses_omni(
@@ -204,6 +211,9 @@ class MediaProvider:
         if (reference.kind not in {"image_generation", "video_generation"}
                 or (image and cfg.provider in {"openai", "volcengine"})):
             raise ModelProviderConfigurationError("This media operation cannot be polled")
+        if cfg.provider == "comfyui":
+            base = cfg.base_url or _DEFAULT_URLS["comfyui"]
+            return await poll_comfyui_prompt(self.client, base, cfg.api_key, task_id, expect_image=image)
         params = None
         if cfg.provider == "openai":
             path = f"/videos/{task_id}"

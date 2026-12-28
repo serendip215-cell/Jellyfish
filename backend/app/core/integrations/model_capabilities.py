@@ -25,7 +25,7 @@ def describe_operation(provider: str, model: str, profile: ModelCapabilityProfil
         result.image_modes = describe_image_modes(provider, model, profile.image_modes)
         if not result.image_modes:
             return result
-        remote = provider in {"vidu", "kling"}
+        remote = provider in {"vidu", "kling", "comfyui"}
     result.features.remote_task = remote and profile.remote_task
     result.features.direct_result = not remote and profile.direct_result
     result.features.remote_cancel = (result.features.remote_task and supports_remote_cancel(provider, operation)
@@ -68,7 +68,7 @@ def model_profile(provider: str, model: str, category: str,
                 if field.annotation is bool}
     image = category == "image"
     operation = "image_generation" if image else "video_generation"
-    remote = not image or provider in {"vidu", "kling"}
+    remote = not image or provider in {"vidu", "kling", "comfyui"}
     defaults.update(text_inputs=True, image_outputs=image, video_outputs=not image,
                     direct_result=not remote, remote_task=remote,
                     remote_cancel=supports_remote_cancel(provider, operation))
@@ -88,6 +88,7 @@ def model_profile(provider: str, model: str, category: str,
         "volcengine": ("doubao-seedream-", "doubao-seedance-"),
         "vidu": ("viduq1", "viduq2", "viduq3", "vidu2.0"),
         "kling": ("kling-v3", "kling-3.0", "kling-4.0"),
+        "comfyui": ("comfyui/",),
     }
     families = known_families.get(provider, ())
     name = model.strip().lower()
@@ -103,7 +104,7 @@ def model_profile(provider: str, model: str, category: str,
         for mode_name, mode in modes.items():
             if mode_name in {"reference_images", "reference_videos", "edit_video"} or provider == "kling" or (provider == "vidu" and model.startswith("viduq3")):
                 continue
-            if provider == "openai" and mode_name == "subject_reference":
+            if provider in {"openai", "comfyui"} and mode_name == "subject_reference":
                 continue
             mode.supported = True
             mode.native_audio_output = True

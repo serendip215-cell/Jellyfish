@@ -24,6 +24,7 @@ PROMPTS = {"text": "回复 OK", "image": "一个蓝色圆点", "video": "一个�
 TEST_CATEGORIES = {
     "openai": ("text", "image", "video"), "aliyun_bailian": ("text",),
     "volcengine": ("image", "video"), "vidu": ("image", "video"), "kling": ("image", "video"),
+    "comfyui": ("image", "video"),
 }
 
 
@@ -106,6 +107,13 @@ async def submit_test_call(cfg: ResolvedProviderConfig, call: ProviderTestCall) 
     try:
         prompt = PROMPTS[call.category]
         async with httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
+            if cfg.provider_key == "comfyui":
+                from app.core.integrations.comfyui.client import auth_headers
+                base = (cfg.base_url or "http://127.0.0.1:8188").rstrip("/")
+                response = await client.get(f"{base}/system_stats", headers=auth_headers(cfg.api_key))
+                if response.status_code == 200:
+                    return ProviderTestResult(outcome="success", http_status=200)
+                return ProviderTestResult(outcome=_upstream_error(response.status_code, {}) or "rejected", http_status=response.status_code)
             if call.category == "text":
                 adapter = OpenAICompatibleChat(ModelProviderConfig(cfg.provider_key, cfg.api_key, cfg.base_url),
                                                 call.model, {}, lambda: nullcontext(client))

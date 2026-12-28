@@ -98,7 +98,7 @@ def describe_video_modes(
                         duration_options[resolution] = values
         kling_resolution = (
             (provider == "kling" and mode in capability.default_output_by_mode)
-            or (provider == "openai" and bool(capability.seconds_by_resolution) and mode in supported_modes)
+            or (provider in {"openai", "comfyui"} and bool(capability.seconds_by_resolution) and mode in supported_modes)
         )
         if kling_resolution:
             declared = rule.duration_by_resolution
@@ -368,6 +368,10 @@ def resolve_video_capability(*, provider: ProviderKey, model: str | None) -> Vid
         from app.core.integrations.kling.video_capabilities import resolve_kling_video_capability
 
         return resolve_kling_video_capability(model)
+    if provider == "comfyui":
+        from app.core.integrations.comfyui.capabilities import resolve_comfyui_video_capability
+
+        return resolve_comfyui_video_capability(model)
     if provider != "volcengine":
         raise ModelProviderConfigurationError(f"Unsupported video provider: {provider!r}")
     from app.core.integrations.volcengine.video_capabilities import resolve_volcengine_video_capability

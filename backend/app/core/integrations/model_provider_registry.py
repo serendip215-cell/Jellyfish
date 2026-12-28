@@ -14,6 +14,7 @@ from app.core.contracts.model_provider import (
     ModelProviderConfigurationError,
     TextModelProvider,
 )
+from app.core.integrations.comfyui.catalog import COMFYUI_MODELS
 from app.core.integrations.model_catalog import (
     KLING_MODELS,
     VIDU_MODELS,
@@ -30,7 +31,7 @@ _REMOTE_CATALOGS = {
     "volcengine": OpenAICompatibleModelCatalog,
     "aliyun_bailian": OpenAICompatibleModelCatalog,
 }
-_BUILTIN_CATALOGS = {"vidu": VIDU_MODELS, "kling": KLING_MODELS}
+_BUILTIN_CATALOGS = {"vidu": VIDU_MODELS, "kling": KLING_MODELS, "comfyui": COMFYUI_MODELS}
 
 
 def has_remote_model_catalog(provider: str) -> bool:

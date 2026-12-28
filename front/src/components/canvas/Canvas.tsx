@@ -35,7 +35,62 @@ export function useCanvasConnections(contextKey: string, edges: Array<{ id: stri
 export function useCanvasViewport(contextKey: string, transform: CanvasTransform, onChange: (next: TransformUpdate) => void, content: CanvasPoint) {
   const surface = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; left: number; top: number }>()
+  const spacePressed = useRef(false)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
   useEffect(() => { drag.current = undefined }, [contextKey])
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.code === 'Space' && !(event.target as Element | null)?.closest('input, textarea, select, [contenteditable="true"]')) {
+        spacePressed.current = true
+      }
+    }
+    const up = (event: KeyboardEvent) => {
+      if (event.code === 'Space') spacePressed.current = false
+    }
+    const blur = () => { spacePressed.current = false }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
+  useEffect(() => {
+    const element = surface.current
+    if (!element) return
+    const handleWheel = (event: WheelEvent) => {
+      const target = event.target as Element | null
+      // Allow native scrolling inside open popovers, modals, drawers, or scrollable text boxes.
+      if (target?.closest('.ant-drawer, .ant-modal, .ant-popover, textarea, [contenteditable="true"], .generation-card-editor, .generation-stack-reading')) return
+      event.preventDefault()
+      if (event.ctrlKey || event.metaKey) {
+        const rect = element.getBoundingClientRect()
+        const cursorX = event.clientX - rect.left
+        const cursorY = event.clientY - rect.top
+        const factor = Math.exp(-event.deltaY * 0.004)
+        onChangeRef.current(previous => {
+          const nextScale = Math.max(.15, Math.min(2, previous.scale * factor))
+          const ratio = nextScale / previous.scale
+          return {
+            scale: nextScale,
+            x: cursorX - (cursorX - previous.x) * ratio,
+            y: cursorY - (cursorY - previous.y) * ratio,
+          }
+        })
+      } else {
+        onChangeRef.current(previous => ({
+          ...previous,
+          x: previous.x - event.deltaX,
+          y: previous.y - event.deltaY,
+        }))
+      }
+    }
+    element.addEventListener('wheel', handleWheel, { passive: false })
+    return () => element.removeEventListener('wheel', handleWheel)
+  }, [contextKey])
   const fit = () => {
     const element = surface.current
     if (!element) return false
@@ -62,7 +117,9 @@ export function useCanvasViewport(contextKey: string, transform: CanvasTransform
     onPointerDown: event => {
       // Portal 内弹窗/下拉框仍沿 React 树冒泡，不能把其选择动作当作画布平移。
       if (!event.currentTarget.contains(event.target as Node)) return
-      if (event.button !== 0 || (event.target as Element).closest('button, [role=button], [data-canvas-node], input, select, textarea, a, audio, video')) return
+      const panOverride = event.button === 1 || (event.button === 0 && spacePressed.current)
+      if (!panOverride && (event.button !== 0 || (event.target as Element).closest('button, [role=button], [data-canvas-node], input, select, textarea, a, audio, video'))) return
+      if (panOverride) event.preventDefault()
       event.currentTarget.setPointerCapture(event.pointerId)
       drag.current = { x: event.clientX, y: event.clientY, left: transform.x, top: transform.y }
     },

@@ -278,8 +278,13 @@
 .generation-stack-face>img { width:100%; max-height:180px; object-fit:contain; }
 .generation-stack-face .canvas-card-summary { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; }
 
-.generation-card[data-filter-match="true"] .generation-card-body, .generation-stack-reading article[data-filter-match="true"] { border-color: var(--wb-light-filter, #8581ff); box-shadow: 0 0 0 1px var(--wb-light-filter, #8581ff); }
-.generation-stack[data-filter-match="true"] .generation-stack-face { border-color: var(--wb-light-filter, #8581ff); outline: 1px solid var(--wb-light-filter, #8581ff); }
+.generation-card[data-filter-match="true"] .generation-card-body, .generation-stack-reading article[data-filter-match="true"] { border: 2px solid #4f46e5; box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.28), 0 8px 24px rgba(79, 70, 229, 0.18); background: color-mix(in srgb, #4f46e5 5%, var(--wb-surface, #fff)); }
+.generation-stack[data-filter-match="true"] .generation-stack-face { border: 2px solid #4f46e5; outline: none; box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.28), 0 8px 24px rgba(79, 70, 229, 0.18); background: color-mix(in srgb, #4f46e5 5%, var(--wb-surface, #fff)); }
+.generation-card[data-filter-match="true"], .generation-stack[data-filter-match="true"] { z-index: 4; }
+.generation-workbench:has([data-filter-match="true"]) .generation-card:not([data-filter-match="true"]),
+.generation-workbench:has([data-filter-match="true"]) .generation-stack:not([data-filter-match="true"]) { opacity: 0.3; transition: opacity 0.15s ease; }
+.generation-workbench:has([data-filter-match="true"]) .generation-card:not([data-filter-match="true"]):hover,
+.generation-workbench:has([data-filter-match="true"]) .generation-stack:not([data-filter-match="true"]):hover { opacity: 0.85; }
 .generation-card[data-filter-match="true"][data-selected="true"] .generation-card-body { outline-offset: 4px; }
 
 /* Modal editors cover canvas chrome while AntD operation dialogs retain their higher layer. */

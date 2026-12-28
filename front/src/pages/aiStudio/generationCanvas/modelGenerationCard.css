@@ -20,6 +20,9 @@
 
 .generation-model-image-action { display: flex; align-items: center; flex: none; margin-left: auto; }
 
-.generation-model-card-action { display: flex; align-items: center; gap: 8px; min-width: 0; margin-inline-start: auto; white-space: nowrap; }
-.generation-model-card-action > span { overflow: hidden; text-overflow: ellipsis; }
+.generation-output-card .generation-card-footer > .generation-model-card-action,
+.generation-model-card-action { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 76%; margin-inline-start: auto; white-space: nowrap; overflow: hidden; }
+.generation-model-card-action > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .generation-model-card-action > button { flex: none; }
+.generation-output-card .generation-card-footer { gap: 6px; overflow: hidden; }
+.generation-output-card .generation-card-footer > .canvas-card-summary { flex: 1 1 0; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -103,16 +103,17 @@ export function AssetDetailLayout({ compact, fields, pictures }: { compact: bool
 }
 
 /** 角色只维护自身设定，不借用演员结构化外观字段。 */
-export function CharacterFields({ name, onName, description, onDescription, styles, disabled, factsReadOnly = false }: {
-  name: string; onName: (value: string) => void; description: string; onDescription: (value: string) => void; styles: ReactNode; disabled: boolean; factsReadOnly?: boolean
+export function CharacterFields({ name, onName, description, onDescription, styles, disabled, factsReadOnly = false, extra }: {
+  name: string; onName: (value: string) => void; description: string; onDescription: (value: string) => void; styles: ReactNode; disabled: boolean; factsReadOnly?: boolean; extra?: ReactNode
 }) {
   const uiText = useUiText()
   const [expanded, setExpanded] = useState(false)
-  return <div className="actor-fields character-fields">
+  return <div className="actor-fields character-fields" style={{ overflowY: 'auto' }}>
     <label>{uiText("名称")}<Input aria-label={uiText("名称")} value={name} onChange={event => onName(event.target.value)} disabled={disabled} /></label>
-    <label className="character-description"><span>{uiText("角色设定")}{!factsReadOnly && <Button type="text" size="small" aria-label={uiText("展开角色设定")} icon={<EditOutlined />} onClick={() => setExpanded(true)} disabled={disabled} />}</span>
-      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : undefined} rows={12} /></label>
+    <label className="character-description" style={{ flex: 'none' }}><span>{uiText("角色设定")}{!factsReadOnly && <Button type="text" size="small" aria-label={uiText("展开角色设定")} icon={<EditOutlined />} onClick={() => setExpanded(true)} disabled={disabled} />}</span>
+      <Input.TextArea aria-label={uiText("角色设定")} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled || factsReadOnly} placeholder={factsReadOnly ? uiText("未提供") : undefined} rows={6} style={{ minHeight: 120, maxHeight: 180 }} /></label>
     <div className="actor-style-fields">{styles}</div>
+    {extra}
     <Modal title={uiText("角色设定")} open={expanded} onCancel={() => setExpanded(false)} footer={<Button onClick={() => setExpanded(false)}>{uiText("完成")}</Button>}>
       <Input.TextArea aria-label={uiText("完整角色设定")} rows={12} value={description} onChange={event => onDescription(event.target.value)} disabled={disabled} />
     </Modal>

@@ -1,9 +1,9 @@
 import { useUiText } from '../../../uiText'
 import { useEffect, useId, useRef, useState } from 'react'
-import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Skeleton, Tag } from 'antd'
-import { FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
+import { Alert, Button, Checkbox, Empty, Input, Modal, Popconfirm, Select, Skeleton, Tag, message } from 'antd'
+import { DeleteOutlined, FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components'
-import type { FileRead } from '../../../services/generated'
+import { OpenAPI, type FileRead } from '../../../services/generated'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../assets/utils'
 import { useManagedFiles, DEMO_MODE, type FileEntry } from './useManagedFiles'
 import { useFileViewport } from './components/useFileViewport'
@@ -25,11 +25,13 @@ function FileThumbnail({ src, name, type }: { src?: string; name: string; type: 
   )
 }
 
-function FileCard({ file, selected, onSelect, onPreview }: {
+function FileCard({ file, selected, onSelect, onPreview, onDelete, deleting }: {
   file: FileEntry
   selected: boolean
   onSelect?: (checked: boolean) => void
   onPreview?: () => void
+  onDelete?: () => void
+  deleting?: boolean
 }) {
   const uiText = useUiText()
   const titleId = useId()
@@ -56,10 +58,26 @@ function FileCard({ file, selected, onSelect, onPreview }: {
           <span>{uiText(type)}</span>
           <span title={createdAt}>{createdAt}</span>
         </div>
-        <div className="file-card-tags" title={tags.length ? tags.join('、') : undefined}>
-          {tags.slice(0, 2).map(tag => <Tag key={tag}>{tag}</Tag>)}
-          {tags.length > 2 && <span>+{tags.length - 2}</span>}
-          {tags.length === 0 && <span>—</span>}
+        <div className="file-card-tags" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }} title={tags.length ? tags.join('、') : undefined}>
+          <div>
+            {tags.slice(0, 2).map(tag => <Tag key={tag}>{tag}</Tag>)}
+            {tags.length > 2 && <span>+{tags.length - 2}</span>}
+            {tags.length === 0 && <span>—</span>}
+          </div>
+          {onDelete && !file.deleted && (
+            <Popconfirm
+              title={uiText("确认删除此文件？")}
+              description={uiText("删除后无法恢复；若正被角色或画布使用请谨慎操作。")}
+              okText={uiText("确认删除")}
+              cancelText={uiText("取消")}
+              okButtonProps={{ danger: true }}
+              onConfirm={onDelete}
+            >
+              <Button size="small" type="text" danger icon={<DeleteOutlined />} loading={deleting}>
+                {uiText("删除")}
+              </Button>
+            </Popconfirm>
+          )}
         </div>
       </div>
     </article>
@@ -75,6 +93,30 @@ export default function FileManager() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [preview, setPreview] = useState<FileEntry | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
+  const [deletingId, setDeletingId] = useState<string>()
+  const deleteFile = async (file: FileEntry) => {
+    setDeletingId(file.id)
+    try {
+      const base = (OpenAPI.BASE || '').replace(/\/$/, '')
+      const resp = await fetch(`${base}/api/v1/studio/files/${encodeURIComponent(file.id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
+      if (!resp.ok) {
+        let detail = uiText('删除失败')
+        try {
+          const body = await resp.json()
+          if (body?.detail) detail = String(body.detail)
+        } catch { /* ignore */ }
+        message.error(detail)
+        return
+      }
+      message.success(uiText('文件已删除'))
+      void data.load(true)
+    } finally {
+      setDeletingId(undefined)
+    }
+  }
   const [focusedId, setFocusedId] = useState<string>()
   const [hintUsed, setHintUsed] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -182,6 +224,8 @@ export default function FileManager() {
               onSelect={batchMode ? checked => setSelectedIds(ids => checked
                 ? [...new Set([...ids, file.id])]
                 : ids.filter(id => id !== file.id)) : undefined}
+              onDelete={!DEMO_MODE && !file.deleted ? () => void deleteFile(file) : undefined}
+              deleting={deletingId === file.id}
             />}
           </FileVirtualGrid>
         )}

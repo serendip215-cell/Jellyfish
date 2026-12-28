@@ -28,7 +28,7 @@ export function OverviewResources({ projectId, refresh, onOpen }: {
     for (const { key } of categories) {
       const entityType = kinds[key]
       void StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-        entityType, projectId, page: 1, pageSize: 3, order: 'created_at', isDesc: true,
+        entityType, projectId, page: 1, pageSize: 50, order: 'created_at', isDesc: true,
       }).then(({ data }) => {
         if (!data?.items || data.items.some(item => item.project_id !== projectId)) throw new Error()
         const total = data.pagination?.total
@@ -46,8 +46,8 @@ export function OverviewResources({ projectId, refresh, onOpen }: {
   const visibleCategories = category ? [category] : categories
   const recent = visibleCategories.flatMap(category => (results[kinds[category.key]]?.items ?? []).flatMap(resource => {
     const created = Date.parse(resource.created_at ?? '')
-    return Number.isFinite(created) ? [{ resource, category, created }] : []
-  })).sort((a, b) => b.created - a.created).slice(0, 3)
+    return Number.isFinite(created) ? [{ resource, category, created }] : [{ resource, category, created: 0 }]
+  })).sort((a, b) => b.created - a.created)
 
   return <div className="overview-resource-body" aria-busy={loading}>
     <div className="overview-resource-toolbar">
@@ -68,7 +68,7 @@ export function OverviewResources({ projectId, refresh, onOpen }: {
         </Link> : <span>{uiText("按新增时间")}</span>}
       </div>
     </div>
-    <div className="overview-recent-resources">
+    <div className="overview-recent-resources" style={{ maxHeight: 380, overflowY: 'auto', paddingRight: 4 }}>
       {loading ? <ul aria-hidden="true">{[0, 1, 2].map(slot => <li key={slot}><Skeleton avatar active title={false} paragraph={{ rows: 1 }} /></li>)}</ul>
         : recent.length ? <ul aria-label={uiText("资源预览")}>{recent.map(({ resource, category }) =>
           <li key={`${category.key}:${resource.id}`}>

@@ -9,7 +9,7 @@ from app.core.integrations.video_capabilities import ALLOWED_RATIOS, VideoModelC
 _COMFYUI_IMAGE_DEFAULT = ImageModelCapability(
     supports_seed=True,
     supports_watermark=False,
-    max_reference_images=4,
+    max_reference_images=3,
     min_n=1,
     max_n=4,
 )

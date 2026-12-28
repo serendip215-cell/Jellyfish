@@ -88,7 +88,7 @@ class GenerationSubmitter:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         mode = TaskExecutionMode.direct
         if command.operation.value == "video_generation" or (
-            command.operation.value == "image_generation" and provider_key in {"vidu", "kling"}
+            command.operation.value == "image_generation" and provider_key in {"vidu", "kling", "comfyui"}
         ):
             mode = TaskExecutionMode.remote
         data, target_type, target_id, inputs = split_snapshot(snapshot)

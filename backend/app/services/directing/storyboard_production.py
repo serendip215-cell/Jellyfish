@@ -72,7 +72,7 @@ class StoryboardProductionPlanner:
     def __init__(self, capability, draft, objects, excluded, *,
                  preferred_ratio: str = '16:9', keyframe_image_available: bool = False):
         self.capability = capability
-        self.references = {row['id'] for row in objects if row.get('image_file_id')}
+        self.references = {row['id'] for row in objects if row.get('image_file_id') or row.get('asset_id')}
         self.design = StoryboardDesignPlan(draft)
         self.excluded = excluded
         self.preferred_ratio = preferred_ratio

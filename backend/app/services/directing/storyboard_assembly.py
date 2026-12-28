@@ -443,7 +443,7 @@ class StoryboardAssembly:
         keyframe_model = None
         keyframe_cap = self.args.get('keyframe_image_capability') or {}
         keyframe_model_id = self.args.get('keyframe_image_model_id')
-        available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
+        available = {row['id'] for row in self.args['objects'] if row.get('image_file_id') or row.get('asset_id')} if mode_aware else None
         eligible_objects = [
             object_key for object_key in object_keys
             if object_key not in excluded

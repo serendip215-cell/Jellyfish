@@ -4,9 +4,9 @@ import { CanvasAssociations, type AssociationEntry, type AssociationDetailContex
 import { associationSources, includeConnectedSources, pendingOutputLabel, associationIssues } from './associationSources'
 import { InputBindingReferences } from './InputBindingReferences'
 import { DesignVideoMediaUses } from './DesignVideoMediaUses'
-import { Alert, Popover, Space, Switch, theme } from 'antd'
+import { Alert, Popconfirm, Popover, Space, Switch, theme } from 'antd'
 import { ArrowUpOutlined, ExclamationCircleTwoTone } from '@ant-design/icons'
-import { StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
+import { OpenAPI, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { AudioCapability, CanvasResolvedOutput, ImageModelCard, ModelCategoryKey, TextModelCard } from '../../../services/generated'
 import type { CardRendererProps } from './rendererRegistry'
 import { useGraphRules } from './CanvasCatalogContext'
@@ -277,8 +277,9 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     if (clearingOutput || !document.id) return
     setClearingOutput(true)
     try {
+      const base = (OpenAPI.BASE || '').replace(/\/$/, '')
       const qs = document.project_id ? `?project_id=${encodeURIComponent(document.project_id)}` : ''
-      const resp = await fetch(`/api/v1/studio/generation-canvases/${encodeURIComponent(document.id)}/cards/${encodeURIComponent(card.id)}/output${qs}`, {
+      const resp = await fetch(`${base}/api/v1/studio/generation-canvases/${encodeURIComponent(document.id)}/cards/${encodeURIComponent(card.id)}/output${qs}`, {
         method: 'DELETE',
         credentials: 'include',
       })
@@ -290,8 +291,15 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const resultDisplay = <Space size={8}>
     <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
       onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
-    {formalOutputs.length > 0 && !disabled && !busy && <WorkbenchButton size="small" variant="danger" loading={clearingOutput}
-      onClick={() => void clearFormalOutput()}>{uiText("清空结果")}</WorkbenchButton>}
+    {formalOutputs.length > 0 && !disabled && !busy && <Popconfirm
+      title={uiText("确认清空当前生成结果？")}
+      description={uiText("清空后卡片将恢复为未生成状态，历史运行记录仍会保留。")}
+      okText={uiText("确认清空")}
+      cancelText={uiText("取消")}
+      okButtonProps={{ danger: true }}
+      onConfirm={() => void clearFormalOutput()}>
+      <WorkbenchButton size="small" variant="danger" loading={clearingOutput}>{uiText("清空结果")}</WorkbenchButton>
+    </Popconfirm>}
   </Space>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
   const carriedInputs = (sourceId: string, close: AssociationDetailContext['close']) => {

@@ -91,6 +91,21 @@ async def get_canvas(canvas_id: str, project_id: str = '', db: AsyncSession = De
     return success_response(await canvas_lifecycle(db, project_id).read(canvas_id))
 
 
+@router.delete('/{canvas_id}/cards/{card_id}/output', response_model=ApiResponse[None], operation_id='canvas_card_output_clear')
+async def clear_card_output(canvas_id: str, card_id: str, project_id: str = '',
+                            db: AsyncSession = Depends(get_db, scope='function')):
+    """清空单张生成卡的当前正式输出（保留历史运行记录）。"""
+    from sqlalchemy import delete
+    from app.models.generation_canvas import CanvasCurrentOutput
+    await canvas_lifecycle(db, project_id).read(canvas_id)
+    await db.execute(delete(CanvasCurrentOutput).where(
+        CanvasCurrentOutput.canvas_id == canvas_id,
+        CanvasCurrentOutput.card_id == card_id,
+    ))
+    await db.commit()
+    return empty_response()
+
+
 @router.get('/{canvas_id}/files', response_model=ApiResponse[CanvasFilePage], operation_id='canvas_files')
 async def get_canvas_files(canvas_id: str, project_id: str = '', media_type: FileType | None = None,
                            source_card_id: str | None = Query(None, max_length=64),

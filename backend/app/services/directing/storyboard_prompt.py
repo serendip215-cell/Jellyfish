@@ -187,8 +187,64 @@ def apply_video_prompt(card, result):
     card.generated_prompt = GeneratedVideoPrompt(designs=result.designs)
 
 
-def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelCard) -> None:
-    """Populate the upstream bridged keyframe ImageModelCard prompt from the compiled video prompt."""
+def _sanitize_static_frame_text(raw_text: str) -> str:
+    """Deterministically strip dialogue, audio, camera-movement jargon, and later-beat motion."""
+    text = (raw_text or '').strip()
+    if not text:
+        return ''
+    # Cut off audio/sound tails and later-beat motion ("随后：" / "接着：" / "结尾：")
+    text = re.sub(r'[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$', '', text).strip()
+    opening = re.split(r'[。；\s]*(?:随后|接着|然后|紧接着|随后他|随后她|结尾)[：:，,]?', text, maxsplit=1)[0].strip()
+    if len(opening) >= 20:
+        text = opening
+    # Remove any quoted dialogue (“...” or "...")
+    text = re.sub(r'[“"][^”"]*[”"]', '', text)
+    # Remove dialogue/speech delivery clauses and video-only camera continuity jargon
+    text = re.sub(r'[^，。；]*?(?:开口|冷声|台词|吐字|语气|语速|说[道着]?|低声|追问|质问|反问|喝道|连续长镜头|全程不推不摇不切|不推不摇|缓缓推近|推近幅度|摇镜|跟拍|全程不越轴)[^，。；]*[，。；]?', '', text)
+    text = re.sub(r'^(?:开头|起手|画面开始)[：:\s]*', '', text)
+    text = re.sub(r'[，,]{2,}', '，', text)
+    text = re.sub(r'[。]{2,}', '。', text)
+    text = re.sub(r'^[，。；、\s]+', '', text).strip()
+    if len(text) > 220:
+        text = text[:220].rsplit('。', 1)[0] + '。'
+    return text.strip()
+
+
+def write_keyframe_image_prompt(llm, video_text: str, ref_names: list[str]) -> str:
+    """Use LLM to distill a pure t=0 static still-frame visual prompt with zero dialogue or motion."""
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class KeyframeStillPrompt(BaseModel):
+        model_config = ConfigDict(extra='forbid')
+        still_prompt: str = Field(min_length=10, max_length=400)
+
+    try:
+        result = invoke_storyboard_json(
+            llm,
+            {'video_prompt': video_text, 'reference_objects': ref_names},
+            KeyframeStillPrompt,
+            '你是专业影视剧照摄影师。请根据 video_prompt，改写为本镜头第 0 秒定格瞬间的【纯静态首帧画面提示词】（80~140字），'
+            '只输出 JSON：{"still_prompt": "..."}。\n'
+            '严格遵守：\n'
+            '1. 只描述第 0 秒静止定格瞬间：场景环境与光线、画幅景别、每个人物在画面中的左右位置、站姿/坐姿、表情、眼神方向、手中拿着的道具。\n'
+            '2. 严禁出现任何台词、引号、说话/开口/语气/吐字/声音/音效描写。\n'
+            '3. 严禁出现时间推进词（开头、随后、接着、然后、结尾）和视频运镜术语（长镜头、推拉摇移、不推不摇不切、滑行过程）。\n'
+            '4. 严禁出现字幕、文字气泡、水印。\n'
+            '5. 直接描写画面内容即可，不要写“图1/图2”编号（系统会自动前置编号）。',
+            '首帧静态提示词生成失败',
+            response_label='首帧提示词响应',
+        )
+        assert isinstance(result, KeyframeStillPrompt)
+        cleaned = _sanitize_static_frame_text(result.still_prompt)
+        if len(cleaned) >= 16:
+            return cleaned
+    except Exception:
+        pass
+    return _sanitize_static_frame_text(video_text)
+
+
+def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelCard, *, llm=None) -> None:
+    """Populate the upstream bridged keyframe ImageModelCard prompt with a strict t=0 static still-frame description."""
     from app.schemas.generation_canvas import ImageModelCard
     cards = {card.id: card for card in document.cards}
     first_frame_binding = next((b for b in video_card.input_bindings if b.input_port == 'first_frame'), None)
@@ -197,30 +253,25 @@ def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelC
     keyframe_card = cards.get(first_frame_binding.source.card_id)
     if not isinstance(keyframe_card, ImageModelCard):
         return
-    # Extract visual opening text from the compiled video prompt, removing sound/dialogue-only tails.
     raw_text = ''.join(part.text for part in video_card.prompt.segments if part.kind == 'text').strip()
     if not raw_text:
         return
-    # Strip trailing audio-only and later-beat motion sentences so keyframe focuses on the opening static frame.
-    visual_text = re.sub(r'[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$', '', raw_text).strip()
-    opening_only = re.split(r'[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:]', visual_text, maxsplit=1)[0].strip()
-    if len(opening_only) >= 24:
-        visual_text = opening_only
-    if not visual_text:
-        visual_text = raw_text
-    if len(visual_text) > 360:
-        visual_text = visual_text[:360].rsplit('。', 1)[0] + '。'
     image_bindings = [b for b in keyframe_card.input_bindings if b.input_port == 'image']
+    ref_names = [getattr(cards.get(b.source.card_id), 'name', '') or f'参考{idx}' for idx, b in enumerate(image_bindings, 1)]
+    visual_text = write_keyframe_image_prompt(llm, raw_text, ref_names) if llm is not None else _sanitize_static_frame_text(raw_text)
+    if not visual_text:
+        visual_text = _sanitize_static_frame_text(raw_text) or raw_text[:160]
     segments: list[dict] = []
     if image_bindings:
-        segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '将参考图（'})
-        for idx, binding in enumerate(image_bindings):
-            if idx > 0:
-                segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '、'})
+        segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '请综合融合参考图（'})
+        for idx, binding in enumerate(image_bindings, 1):
+            if idx > 1:
+                segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '，'})
+            segments.append({'id': uuid4().hex, 'kind': 'text', 'text': f'图{idx}是'})
             segments.append({'id': uuid4().hex, 'kind': 'reference', 'binding_id': binding.id})
         segments.append({'id': uuid4().hex, 'kind': 'text',
-                         'text': f'）中的人物自然融入参考场景中，严格保持五官、发型、服装与场景环境一致。本镜头首帧静态剧照（不要出现字幕或文字）：{visual_text}'})
+                         'text': f'），将人物自然融入参考场景中，保持五官、发型、服装与环境一致。首帧静态电影剧照（无字幕无文字）：{visual_text}'})
     else:
         segments.append({'id': uuid4().hex, 'kind': 'text',
-                         'text': f'本镜头首帧静态画面（写实影视剧照质感，不要出现字幕或文字）：{visual_text}'})
+                         'text': f'首帧静态电影剧照（无字幕无文字）：{visual_text}'})
     keyframe_card.prompt = PromptDocument.model_validate({'segments': segments})

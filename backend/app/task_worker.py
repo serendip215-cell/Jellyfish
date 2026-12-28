@@ -1169,7 +1169,7 @@ class TaskWorker:
                         writer_inputs = {**inputs, 'current_prompt': segments}
                 result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
                 apply_video_prompt(card, result)
-                sync_keyframe_image_prompt(document, card)
+                await asyncio.to_thread(sync_keyframe_image_prompt, document, card, llm=llm)
             else:
                 sync_keyframe_image_prompt(document, card)
             done_progress = base_progress + int(span_progress * index / total_units)

@@ -76,11 +76,10 @@ export function ModelMaterialCandidateDetails({ entry, card, loading, readOnly, 
             {order >= 0 && <small> · {uiText("顺序 {{value1}}", { value1: order + 1 })}</small>}
             {visible.length > 1 && <small> · {outputLabel(output)}</small>}
           </span>
-          {independentUse && !readOnly && <WorkbenchButton variant="quiet" disabled={loading || !!references.length}
+          {independentUse && !readOnly && <WorkbenchButton variant="quiet" disabled={loading}
             onClick={() => { focusTitle(); onRemove(binding) }}>{uiText("取消采用")}</WorkbenchButton>}
         </div>
         {references.length > 0 && <>
-          {independentUse && !readOnly && <small>{uiText("请先清理正文引用再解除关联")}</small>}
           <div className="material-candidate-actions"><InputBindingReferences card={card} bindingId={binding.id} onLocate={onLocateReference} /></div>
         </>}
         {output !== preview && sourceIssue(output) && <small role="status">{sourceIssue(output)}</small>}

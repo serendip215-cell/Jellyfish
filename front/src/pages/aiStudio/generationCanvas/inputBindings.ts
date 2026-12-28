@@ -65,8 +65,24 @@ export function bindingReferences(card: GenerationCard, id: string) {
     : segment.kind === 'instruction' ? (segment.references || []).filter(ref => ref.binding_id === id).map(ref => ({ segmentId: segment.id, referenceId: ref.id, label: uiText("{{command}}指令引用", { command: segment.command }) })) : [])
 }
 
-/** 解除没有显式引用的采用，仅移除绑定拥有的配置，保留候选来源。 */
+/** 解除采用并同步清理正文中对应的 @引用，避免用户必须先手动删正文才能取消采用。 */
 export function withoutInputBinding(card: GenerationCard, id: string): GenerationCard {
-  if (!('prompt' in card) || bindingReferences(card, id).length) return card
-  return { ...card, ...('frame_targets' in card ? { frame_targets: card.frame_targets?.filter(target => target.binding_id !== id) } : {}), input_bindings: card.input_bindings?.filter(binding => binding.id !== id) }
+  if (!('prompt' in card)) return card
+  const segments: NonNullable<PromptDocument['segments']> = []
+  for (const segment of card.prompt?.segments || []) {
+    if (segment.kind === 'reference') {
+      if (segment.binding_id !== id) segments.push(segment)
+    } else if (segment.kind === 'instruction') {
+      const refs = (segment.references || []).filter(ref => ref.binding_id !== id)
+      if (refs.length) segments.push({ ...segment, references: refs })
+    } else {
+      segments.push(segment)
+    }
+  }
+  return {
+    ...card,
+    prompt: { ...(card.prompt || {}), segments },
+    ...('frame_targets' in card ? { frame_targets: card.frame_targets?.filter(target => target.binding_id !== id) } : {}),
+    input_bindings: card.input_bindings?.filter(binding => binding.id !== id),
+  }
 }

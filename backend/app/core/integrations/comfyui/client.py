@@ -190,9 +190,14 @@ def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0
     text = re.split(r"\n\s*对象[：:]|\n\s*[^\n=]+=\s*image\s*\d+", text, maxsplit=1)[0].strip()
     text = re.sub(r"[（(][0-9a-f]{24,36}[^）)]*[）)]", "", text).strip()
     if is_image:
-        trimmed = re.split(r"[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:]", text, maxsplit=1)[0].strip()
-        if len(trimmed) >= 24:
+        text = re.sub(r"[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$", "", text).strip()
+        trimmed = re.split(r"[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:，,]?", text, maxsplit=1)[0].strip()
+        if len(trimmed) >= 20:
             text = trimmed
+        # Strip quoted dialogue and video-only speech/camera jargon
+        text = re.sub(r'[“"][^”"]*[”"]', "", text)
+        text = re.sub(r"[^，。；]*?(?:开口|冷声|台词|吐字|语气|语速|连续长镜头|全程不推不摇不切|不推不摇|缓缓推近|推近幅度|全程不越轴)[^，。；]*[，。；]?", "", text)
+        text = re.sub(r"[，,]{2,}", "，", text).strip()
         if ref_count >= 2:
             if slot_lines:
                 mapping = "，".join(f"图{idx}是{label.strip()}" for label, idx in slot_lines[:ref_count])

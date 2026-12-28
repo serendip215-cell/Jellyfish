@@ -272,8 +272,27 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
   const modelParameters = <><CanvasModelSelect className="generation-material-model" modelName={modelName} category={category} purpose={editVideo ? 'edit_video' : undefined}
     size="small" variant="borderless" aria-label={uiText("选择模型")} data-diagnostic-control="model_id" placeholder={uiText("选择模型")}
     disabled={disabled} value={card.model_id || undefined} onChange={id => { if (id) onModelSelect?.(id) }} />{videoCard && <span className="generation-video-subject-warning">{subjectWarning}</span>}{parameters}</>
-  const resultDisplay = <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
-    onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
+  const [clearingOutput, setClearingOutput] = useState(false)
+  const clearFormalOutput = async () => {
+    if (clearingOutput || !document.id) return
+    setClearingOutput(true)
+    try {
+      const qs = document.project_id ? `?project_id=${encodeURIComponent(document.project_id)}` : ''
+      const resp = await fetch(`/api/v1/studio/generation-canvases/${encodeURIComponent(document.id)}/cards/${encodeURIComponent(card.id)}/output${qs}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
+      if (resp.ok) window.location.reload()
+    } finally {
+      setClearingOutput(false)
+    }
+  }
+  const resultDisplay = <Space size={8}>
+    <label className="generation-result-display"><Switch size="small" aria-label={uiText("显示结果卡")} checked={!!card.show_result_cards} disabled={disabled}
+      onChange={checked => onChange({ ...card, show_result_cards: checked })} />{uiText("结果卡")}</label>
+    {formalOutputs.length > 0 && !disabled && !busy && <WorkbenchButton size="small" variant="danger" loading={clearingOutput}
+      onClick={() => void clearFormalOutput()}>{uiText("清空结果")}</WorkbenchButton>}
+  </Space>
   const compiledCriteria = resolved.compiled?.used?.filter(item => item.payload && 'design_type' in item.payload && item.payload.design_type === 'direction.criterion') || []
   const carriedInputs = (sourceId: string, close: AssociationDetailContext['close']) => {
     const media = resolved.compiled?.media?.filter(item => item.design_sources?.some(origin => origin.source.card_id === sourceId)) || []
@@ -298,7 +317,6 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
 
     const binding = bindings.find(value => sourceKey(value.source) === sourceKey(output.source))
     const independent = document.edges?.some(edge => edge.source_card === output.source.card_id && edge.source_port === output.source.port_id && edge.target_card === card.id && isIndependentDesignEdge(document, edge))
-    const protectedReference = binding && referencesIn(editorPrompt(card)).some(reference => reference.binding_id === binding.id)
     const index = binding ? bindings.indexOf(binding) : -1
     const adoptionIssue = !binding ? imageReferenceIssue(output) : undefined
     return <div key={sourceKey(output.source)} data-reference-source={sourceKey(output.source)}>
@@ -310,7 +328,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       {output.basis_current === false && <small>{uiText("依据已变，需重新生成来源")}</small>}
       {context && output.modality !== 'text' && output.available !== false && output.file_id ? <MediaPreview fileId={output.file_id} type={output.modality} /> : card.type === 'model.image' && output.modality === 'image' && output.available !== false && output.file_id && <details><summary>{uiText("预览")} {displayLabel(output)}</summary><MediaPreview fileId={output.file_id} type="image" /></details>}
       {!videoCard && ['text', 'image'].includes(output.modality) && <Space wrap>
-        <WorkbenchButton title={protectedReference ? uiText("请先清理正文引用再解除关联") : adoptionIssue} disabled={disabled || !!protectedReference || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
+        <WorkbenchButton title={adoptionIssue} disabled={disabled || !!adoptionIssue || !binding && (resolved.loading || (output.available === false && !output.processing_status) || !capability?.input_ports?.includes(output.modality))}
           onClick={() => onChange(binding ? withoutInputBinding(card, binding.id) : { ...card, input_bindings: [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}>
           {`${binding ? independent ? '解除关联' : '取消采用' : '采用'} ${displayLabel(output)}`}
         </WorkbenchButton>
@@ -327,7 +345,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
     const empty = !selected && entry.outputs.every(output => output.available === false && !output.processing_status) && document.cards?.find(source => source.id === entry.outputs[0].source.card_id)
     const issue = empty ? empty.type?.startsWith('model.') ? '尚无生成结果' : '暂无可用内容' : [...new Set(entry.outputs.flatMap(output => associationIssues(output).map(issue => issue.message)))].join('；') || undefined
     return { ...entry, label: entry.kind === 'design' ? name : displayLabel(entry.outputs[0]), description: `${name} ${displayLabel(entry.outputs[0])} · ${selected ? '使用中' : '候选'}`, used: selected, issue }
-  })
+  }).filter(entry => !(card.type === 'model.image' && entry.kind === 'material' && !entry.used))
   const status = <><details ref={management} className="generation-material-candidates"><summary aria-label={uiText("管理候选与采用")} title={uiText(refreshingVideo ? "参考待更新" : "管理候选与采用")}>{uiText("关联")} {entries.length} {uiText("· 已采用")} {adopted.length + Object.keys(automatic).length}{resolved.compiled?.media?.some(item => item.design_sources?.length) && uiText(" · 携带 {{length}}", { length: resolved.compiled.media.filter(item => item.design_sources?.length).length })}</summary>
     {refreshingVideo && <small role="status">{uiText("参考待更新")}</small>}
     {videoCard && diagnostics.length > 0 && <Alert type="warning" message={<ul>{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>} />}
@@ -383,7 +401,7 @@ export function ModelRenderer({ card: raw, savedCard, savedRevision, documentPen
       onAdopt={(output, binding) => onChange({ ...card, input_bindings: binding
         ? bindings.map(value => value.id === binding.id ? { ...value, prompt_owned: false } : value)
         : [...bindings, { id: crypto.randomUUID(), prompt_owned: false, input_port: output.modality, source: output.source }] })}
-      onRemove={binding => onChange(withoutInputBinding(card, binding.id))}
+      onRemove={binding => { context.close(false); onChange(withoutInputBinding(card, binding.id)) }}
       onReference={output => { context.close(false); promptEditor.current?.insertReference(output.source) }}
       onLocateSource={design && entry.outputs[0].source.canvas_id === document.id && onLocateDesign ? () => { context.close(false); onLocateDesign(sourceId, '') } : undefined}
       onLocateReference={() => context.close(false)} />

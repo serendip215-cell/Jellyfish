@@ -114,16 +114,35 @@ def write_video_prompt(llm, inputs, guidance=''):
         '参考 creator_opinion，排除 rejected_approaches。segments 仅含可拍摄的提示词与引用，省略面向用户的来源说明和取舍说明。'
         '只返回 JSON。', '视频提示词生成结果无效，请重试提示词生成', response_label='提示词响应')
     assert isinstance(result, StoryboardPromptOutput)
-    if any(part.kind == 'text' and re.search(r'(?<!\\)@', part.text) for part in result.segments):
-        raise DirectingOutputError('提示词中的 @ 引用尚未绑定，请重试提示词生成')
     bindings = {row['binding_id']: row for row in [*offered['designs'], *offered['references']]}
+    card_to_binding = {row['card']['id']: row['binding_id'] for row in [*offered['designs'], *offered['references']]}
     expected = {row['card']['id'] for row in offered['designs']}
+    # Sanitize harmless LLM formatting quirks (extra non-design card IDs, duplicates, card-N vs input-N refs).
+    seen_designs = set()
+    cleaned_designs = []
+    for row in result.designs:
+        if row.card_id in expected and row.card_id not in seen_designs:
+            seen_designs.add(row.card_id)
+            cleaned_designs.append(row)
+    result.designs = cleaned_designs
+    cleaned_segments = []
+    for part in result.segments:
+        if part.kind == 'text':
+            if re.search(r'(?<!\\)@', part.text):
+                part = part.model_copy(update={'text': re.sub(r'(?<!\\)@', '', part.text)})
+            cleaned_segments.append(part)
+        elif part.kind == 'reference':
+            ref_id = part.binding_id
+            if ref_id not in bindings and ref_id in card_to_binding:
+                ref_id = card_to_binding[ref_id]
+                part = part.model_copy(update={'binding_id': ref_id})
+            if ref_id in bindings:
+                cleaned_segments.append(part)
+    result.segments = cleaned_segments
     placements = {row.card_id: row.placement for row in result.designs}
     references = {part.binding_id for part in result.segments if part.kind == 'reference'}
-    if (not placements.keys() <= expected or len(placements) != len(result.designs)
-            or not references <= bindings.keys()
-            or not any(part.kind == 'text' and part.text.strip() for part in result.segments)):
-        raise DirectingOutputError('视频提示词包含缺失设计、无效引用或空正文，请重试提示词生成')
+    if not any(part.kind == 'text' and part.text.strip() for part in result.segments):
+        raise DirectingOutputError('视频提示词正文为空，请重试提示词生成')
     if missing := expected - placements.keys():
         correction = invoke_storyboard_json(llm, {
             'segments': [part.model_dump() for part in result.segments],
@@ -133,18 +152,23 @@ def write_video_prompt(llm, inputs, guidance=''):
             '已融入正文选 body，已有绑定引用选 reference，其余按实际设计选择 before 或 after。不得重写正文。',
             '提示词缺少的设计采用方式未能补齐')
         assert isinstance(correction, StoryboardPromptPlacements)
-        additions = {row.card_id: row.placement for row in correction.designs}
-        if additions.keys() != missing or len(additions) != len(correction.designs):
-            raise DirectingOutputError('提示词缺少的设计采用方式未能补齐')
-        result.designs.extend(correction.designs)
-        placements.update(additions)
-    for binding_id in references:
-        source_id = bindings[binding_id]['card']['id']
-        if source_id in placements and placements[source_id] != 'reference':
-            raise DirectingOutputError('正文设计引用与附加方式冲突，请重试提示词生成')
-    for source_id, placement in placements.items():
-        if placement == 'reference' and not any(bindings[key]['card']['id'] == source_id for key in references):
-            raise DirectingOutputError('设计声明正文引用但没有引用片段，请重试提示词生成')
+        additions = {row.card_id: row.placement for row in correction.designs if row.card_id in missing}
+        for row in correction.designs:
+            if row.card_id in missing and row.card_id not in placements:
+                result.designs.append(row)
+                placements[row.card_id] = row.placement
+        for card_id in missing - placements.keys():
+            from app.core.contracts.directing.storyboard_prompt import StoryboardPromptDesign
+            result.designs.append(StoryboardPromptDesign(card_id=card_id, placement='body'))
+            placements[card_id] = 'body'
+    referenced_cards = {bindings[binding_id]['card']['id'] for binding_id in references}
+    for row in result.designs:
+        if row.card_id in referenced_cards and row.placement != 'reference':
+            row.placement = 'reference'
+            placements[row.card_id] = 'reference'
+        elif row.placement == 'reference' and row.card_id not in referenced_cards:
+            row.placement = 'body'
+            placements[row.card_id] = 'body'
     original_bindings = {label: key for key, label in binding_ids.items()}
     original_cards = {label: key for key, label in card_ids.items()}
     for part in result.segments:

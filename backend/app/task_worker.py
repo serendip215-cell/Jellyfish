@@ -1688,20 +1688,37 @@ class TaskWorker:
 
     @staticmethod
     def _error_message(error: Exception) -> str:
-        """保存稳定且不含上游正文、URL 或凭据的错误摘要。"""
+        """返回面向用户的中文错误说明与排查建议。"""
         if isinstance(error, (ProviderDataError, DirectingOutputError, UnsupportedModelInput)):
             return str(error)
         if isinstance(error, APIStatusError):
             if error.code == "AllocationQuota.FreeTierOnly":
                 return "模型免费额度已耗尽，且供应商开启了仅使用免费额度；请恢复额度或选择其他模型"
-            return f"模型请求失败，HTTP {error.status_code}"
+            if error.status_code in (401, 403):
+                return f"模型接口鉴权失败（HTTP {error.status_code}）：请检查供应商 API Key 或渠道登录状态"
+            if error.status_code == 429:
+                return "模型请求过于频繁或额度不足（HTTP 429）：请稍后重试或切换模型"
+            if error.status_code in (502, 503, 504):
+                return f"模型服务暂不可用（HTTP {error.status_code}）：服务器可能正在启动或过载，请稍后重试"
+            return f"模型请求失败（HTTP {error.status_code}）"
         if isinstance(error, httpx.HTTPStatusError):
-            return f"供应商请求失败，HTTP {error.response.status_code}"
-        if isinstance(error, (TimeoutError, APITimeoutError)):
-            return "请求或执行超时"
+            code = error.response.status_code
+            if code in (401, 403):
+                return f"供应商接口鉴权失败（HTTP {code}）：请检查 API Key 或权限配置"
+            if code == 429:
+                return "供应商限流或额度不足（HTTP 429）：请稍后重试"
+            if code in (502, 503, 504):
+                return f"模型服务暂不可用（HTTP {code}）：GPU 服务器可能正在启动 ComfyUI，请稍等 30 秒再试"
+            return f"供应商请求失败（HTTP {code}）"
+        if isinstance(error, httpx.ConnectError):
+            return "无法连接到模型服务：请检查 GPU 服务器是否已开机、SSH 隧道是否连通，以及供应商接口地址配置是否正确"
+        if isinstance(error, (TimeoutError, APITimeoutError, httpx.TimeoutException)):
+            return "请求模型服务超时：服务器可能正在加载大模型或排队中，请稍后重试"
         cause = error.__cause__ if isinstance(error, StorageFailure) else None
         target = cause or error
         detail = str(target).strip().replace("\n", " ")[:300]
+        if detail and any("\u4e00" <= ch <= "\u9fff" for ch in detail):
+            return detail
         return f"任务处理失败：{type(target).__name__}: {detail}" if detail else f"任务处理失败：{type(target).__name__}"
 
 

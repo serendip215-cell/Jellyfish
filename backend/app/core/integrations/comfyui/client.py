@@ -282,12 +282,21 @@ async def submit_comfyui_prompt(
                 for k, v in list(node["inputs"].items()):
                     if isinstance(v, list) and v and str(v[0]) in empty_loaders:
                         node["inputs"].pop(k, None)
-    resp = await client.post(
-        f"{base_url.rstrip('/')}/prompt",
-        json={"prompt": workflow, "client_id": "jellyfish"},
-        headers=headers,
-    )
-    resp.raise_for_status()
+    try:
+        resp = await client.post(
+            f"{base_url.rstrip('/')}/prompt",
+            json={"prompt": workflow, "client_id": "jellyfish"},
+            headers=headers,
+        )
+        resp.raise_for_status()
+    except httpx.ConnectError as exc:
+        raise RuntimeError(
+            f"无法连接到 ComfyUI 服务器（{base_url.rstrip('/')}）：请确认 4090 实例已开机、ComfyUI 已启动且 SSH 隧道已连通"
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise RuntimeError(
+            f"连接 ComfyUI 服务器超时（{base_url.rstrip('/')}）：服务器可能正在加载大模型或排队中，请稍后重试"
+        ) from exc
     data = resp.json()
     prompt_id = data.get("prompt_id")
     if not isinstance(prompt_id, str) or not prompt_id.strip():

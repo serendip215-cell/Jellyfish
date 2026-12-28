@@ -21,7 +21,11 @@ function pendingSubmission(key: string): Submission | undefined {
 
 function taskLabel(task: StoryboardTaskSummary) {
   if (task.status === 'queued') return uiText("分镜任务排队中")
-  if (task.stage === 'writing_video_prompts') return uiText("正在编写视频提示词")
+  if (task.stage?.startsWith('writing_video_prompts:')) {
+    const detail = task.stage.slice('writing_video_prompts:'.length)
+    return `${uiText("正在编写视频与首帧提示词")}（第 ${detail} 镜）`
+  }
+  if (task.stage === 'writing_video_prompts') return uiText("正在编写视频与首帧提示词")
   if (task.stage === 'reviewing_storyboard') return uiText("正在审查分镜连续性")
   if (task.stage === 'repairing_storyboard') return uiText("正在定向修正分镜")
   if (task.stage === 'rechecking_storyboard') return uiText("正在复核分镜连续性")

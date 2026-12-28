@@ -598,7 +598,8 @@ class TaskWorker:
             elif interactive and (task.result or {}).get('document'):
                 stage = 'rechecking_storyboard' if task.result.get('review_repair') else 'reviewing_storyboard'
             if stage:
-                await TaskService(db).report_progress(task.id, progress=None, stage=stage)
+                initial_progress = 10 if stage == 'extracting_storyboard' else (85 if stage in ('reviewing_storyboard', 'rechecking_storyboard') else None)
+                await TaskService(db).report_progress(task.id, progress=initial_progress, stage=stage)
                 await db.commit()
         if task.kind == 'directing_storyboard':
             harness = StoryboardHarness(llm, self.limits.execution_seconds,
@@ -1146,6 +1147,7 @@ class TaskWorker:
             previous = saved_cards.get(card.id, {})
             identity = input_identity(inputs, previous.get('generated_prompt'))
             step_progress = 35 + int(45 * (index - 1) / total_units)
+            step_stage = f'writing_video_prompts:{index}/{total_units}'[:32]
             if identities.get(card.id) == identity and previous.get('generated_prompt'):
                 card.prompt = VideoModelCard.model_validate(previous).prompt
                 card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
@@ -1154,7 +1156,7 @@ class TaskWorker:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
                 async with self.sessions() as db:
-                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts', progress=step_progress):
+                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, step_stage, progress=step_progress):
                         raise DirectingOutputError('任务已取消')
                 stopped.clear()
                 writer_inputs = inputs
@@ -1171,7 +1173,7 @@ class TaskWorker:
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
-                if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts', progress=done_progress):
+                if not await self._save_storyboard_checkpoint(db, task, checkpoint, step_stage, progress=done_progress):
                     raise DirectingOutputError('任务已取消')
         checkpoint['prompt_state'] = 'complete'
         if saved := task.input_snapshot.get('review_current_document'):

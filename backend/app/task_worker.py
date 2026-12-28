@@ -144,6 +144,8 @@ def _tracks_kling_submission(task: Task) -> bool:
 class TaskWorker:
     """部署一个 Worker 调度进程；进程内部按资源类型并发执行，不恢复本地步骤。"""
 
+    prompt_write_concurrency = 3
+
     def __init__(self, sessions=async_session_maker, *, limits: WorkerLimits | None = None, client: httpx.AsyncClient | None = None):
         """注入数据库和 HTTP 客户端，便于使用真实事务与模拟供应商验证。"""
         self.sessions = sessions
@@ -1130,7 +1132,25 @@ class TaskWorker:
                 question=pending['question'], question_scope=pending['scope'],
                 used_seconds=harness.budget.used_seconds, phase=phase, proposal=pending.get('proposal'), capability=pending.get('capability'))
 
-    async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None):
+    @staticmethod
+    def _prompt_group_key(document, card):
+        """同一故事镜头的制作片段共享一个顺序依赖组。"""
+        if document.storyboard:
+            for shot in document.storyboard.shots:
+                if card.id in shot.model_card_ids:
+                    return shot.shot_id
+        return card.id
+
+    @classmethod
+    def _prompt_write_groups(cls, document, cards):
+        """镜头内制作片段保持先后依赖，不同镜头之间可以并发。"""
+        groups = {}
+        for card in cards:
+            groups.setdefault(cls._prompt_group_key(document, card), []).append(card)
+        return list(groups.values())
+
+    async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None,
+                                        only_card_ids=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
         from app.services.directing.storyboard_prompt import (
             writing_inputs, input_identity, write_video_prompt, apply_video_prompt, sync_keyframe_image_prompt,
@@ -1146,18 +1166,67 @@ class TaskWorker:
         is_repair = bool(checkpoint.get('review_repair') or checkpoint.get('prompt_repair') or repair_guidance)
         base_progress, span_progress = (89, 6) if is_repair else (35, 45)
         stage_prefix = 'repairing_prompts' if is_repair else 'writing_video_prompts'
-        for index, card in enumerate(video_cards, 1):
+        pending = []
+        for card in video_cards:
             inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
             if findings := checkpoint.get('prompt_repair', {}).get(card.id):
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
             identity = input_identity(inputs, previous.get('generated_prompt'))
+            if ((only_card_ids is None or card.id not in only_card_ids)
+                    and identities.get(card.id) == identity and previous.get('generated_prompt')):
+                continue
+            if card.generated_prompt and card.id not in identities:
+                continue
+            writer_inputs = inputs
+            if findings:
+                segments = previous.get('prompt', {}).get('segments', [])
+                if segments:
+                    writer_inputs = {**inputs, 'current_prompt': segments}
+            pending.append((card, writer_inputs))
+        results = {}
+        failures = []
+        failed_cards = set()
+        if pending:
+            semaphore = asyncio.Semaphore(max(1, min(self.prompt_write_concurrency, self.limits.text)))
+            first_pending = {}
+            for card, writer_inputs in pending:
+                first_pending.setdefault(self._prompt_group_key(document, card), (card, writer_inputs))
+            async def run_first(item):
+                card, writer_inputs = item
+                async with semaphore:
+                    stopped.clear()
+                    try:
+                        results[card.id] = await self._run_script(task, llm, writer_inputs, stopped,
+                            execute=write_prompt, track_key=f'{task.id}:{card.id}')
+                    except Exception as error:
+                        failures.append(error)
+                        failed_cards.add(card.id)
+            await asyncio.gather(*(run_first(item) for item in first_pending.values()))
+        for index, card in enumerate(video_cards, 1):
             step_progress = base_progress + int(span_progress * (index - 1) / total_units)
             step_stage = f'{stage_prefix}:{index}/{total_units}'[:32]
-            if identities.get(card.id) == identity and previous.get('generated_prompt'):
+            if card.id in failed_cards:
+                continue
+            inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
+            if findings := checkpoint.get('prompt_repair', {}).get(card.id):
+                inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
+            previous = saved_cards.get(card.id, {})
+            identity = input_identity(inputs, previous.get('generated_prompt'))
+            if ((only_card_ids is None or card.id not in only_card_ids)
+                    and identities.get(card.id) == identity and previous.get('generated_prompt')):
                 card.prompt = VideoModelCard.model_validate(previous).prompt
                 card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
                 sync_keyframe_image_prompt(document, card)
+            elif card.id in results:
+                checkpoint['prompt_state'] = 'pending'
+                checkpoint['document'] = document.model_dump(mode='json')
+                async with self.sessions() as db:
+                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, step_stage, progress=step_progress):
+                        raise DirectingOutputError('任务已取消')
+                result = results[card.id]
+                apply_video_prompt(card, result)
+                await asyncio.to_thread(sync_keyframe_image_prompt, document, card, llm=llm)
             elif not card.generated_prompt or card.id in identities:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
@@ -1181,6 +1250,8 @@ class TaskWorker:
             async with self.sessions() as db:
                 if not await self._save_storyboard_checkpoint(db, task, checkpoint, step_stage, progress=done_progress):
                     raise DirectingOutputError('任务已取消')
+        if failures:
+            raise failures[0]
         checkpoint['prompt_state'] = 'complete'
         if saved := task.input_snapshot.get('review_current_document'):
             from app.services.directing.scene_storyboard import SceneStoryboardService
@@ -1396,7 +1467,7 @@ class TaskWorker:
                     if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'repairing_storyboard', repair=recovery):
                         raise DirectingOutputError('任务已取消')
             checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior,
-                repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))
+                repair_guidance=dict.fromkeys(prompt_ids, guidance or {}), only_card_ids=prompt_ids)
             return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
         prior_prompts = checkpoint
         async with self.sessions() as db:
@@ -1456,7 +1527,7 @@ class TaskWorker:
                 return None, review
         prior_prompts = {**prior_prompts, 'prompt_inputs': {key: value for key, value in prior_prompts.get('prompt_inputs', {}).items() if key not in prompt_ids}}
         checkpoint = await self._write_storyboard_prompts(task, llm, stopped, checkpoint, prior_prompts,
-            repair_guidance=dict.fromkeys(prompt_ids, guidance or {}))
+            repair_guidance=dict.fromkeys(prompt_ids, guidance or {}), only_card_ids=prompt_ids)
         return checkpoint, await self._review_storyboard_checkpoint(task, llm, stopped, checkpoint, guidance=guidance)
 
     async def _frozen_text_model(self, task: Task, *, streaming: bool | None = None) -> BaseChatModel:
@@ -1645,7 +1716,7 @@ class TaskWorker:
                 output.append(content)
         return "".join(output)
 
-    async def _run_script(self, task: Task, llm, args: dict, stopped: Event, *, execute=None):
+    async def _run_script(self, task: Task, llm, args: dict, stopped: Event, *, execute=None, track_key=None):
         """等待超时不代表线程退出；线程实际结束前继续占用文本名额。"""
         if task.kind == 'directing_storyboard' and execute is None:
             loop = asyncio.get_running_loop()
@@ -1666,11 +1737,12 @@ class TaskWorker:
             args = {**args, 'structure_checkpoint': checkpoint}
         future = asyncio.wrap_future(self.text_pool.submit(execute, llm, args) if execute else
                                      self.text_pool.submit(generate_script_result, task.kind, llm, args))
-        self.text_threads[task.id] = future
+        thread_key = track_key or task.id
+        self.text_threads[thread_key] = future
 
         def done(completed):
             """在线程真正结束后释放名额，并消费停止后到达的异常。"""
-            self.text_threads.pop(task.id, None)
+            self.text_threads.pop(thread_key, None)
             if not completed.cancelled():
                 completed.exception()
 

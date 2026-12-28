@@ -20,6 +20,7 @@ from tests.directing.test_storyboard_scope import read_data
 async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monkeypatch, failure, mode='complete'):
     from app.services.llm.provider_bootstrap import bootstrap_builtin_providers
     bootstrap_builtin_providers()
+    monkeypatch.setattr(TaskWorker, 'prompt_write_concurrency', 1)
     calls = []
 
     class ControlledModel:
@@ -138,3 +139,13 @@ async def test_video_candidate_has_generated_prompt_before_review(tmp_path, monk
 @pytest.mark.asyncio
 async def test_faithful_candidate_can_repair_generated_prose_without_editing_designs(tmp_path, monkeypatch):
     await test_video_candidate_has_generated_prompt_before_review(tmp_path, monkeypatch, 'semantic', mode='faithful')
+
+
+def test_prompt_write_groups_keep_segment_order_and_split_shots():
+    document = SimpleNamespace(storyboard=SimpleNamespace(shots=[
+        SimpleNamespace(shot_id='shot-1', model_card_ids=['c1', 'c2']),
+        SimpleNamespace(shot_id='shot-2', model_card_ids=['c3']),
+    ]))
+    cards = [SimpleNamespace(id=key) for key in ('c1', 'c2', 'c3', 'c4')]
+    groups = TaskWorker._prompt_write_groups(document, cards)
+    assert [[card.id for card in group] for group in groups] == [['c1', 'c2'], ['c3'], ['c4']]

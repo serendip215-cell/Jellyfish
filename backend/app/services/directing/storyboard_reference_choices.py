@@ -24,7 +24,8 @@ def expired_reference_uses(current, candidate, retained, cards):
     return expired
 
 
-def carry_reference_choices(current, candidate, cards, kept, edges, order, production_ports, invalidated):
+def carry_reference_choices(current, candidate, cards, kept, edges, order, production_ports, invalidated, *,
+                            keyframe_ports=None):
     """Keep shot overrides by identity and retain manual cancellations on kept models."""
     previous_shots = {shot.shot_id: shot for shot in current.storyboard.shots} if current.storyboard else {}
     defaults = {obj.object_id: obj.reference_card_id for obj in candidate.storyboard.objects}
@@ -53,7 +54,16 @@ def carry_reference_choices(current, candidate, cards, kept, edges, order, produ
                 if use.active:
                     _set_extracted_reference(current.id, model, use.binding_id, None, port, False, '', edges, order)
                 continue
-            active = bool(port and port in production_ports and (reference.image_binding or reference.scene_object_source))
+            is_keyframe_bridge = isinstance(model, ModelCard) and model.type == 'model.image' and (
+                keyframe_ports is not None or 'first_frame' in production_ports
+            )
+            effective_ports = (keyframe_ports if keyframe_ports is not None else ['image']) if is_keyframe_bridge else production_ports
+            active = bool(
+                port
+                and port in effective_ports
+                and (reference.image_binding or reference.scene_object_source)
+                and (use.active or not is_keyframe_bridge)
+            )
             if active != use.active or card_id != default:
                 label = getattr(cards.get(default), 'name', '') or reference.name
                 _set_extracted_reference(current.id, model, use.binding_id, reference, port, active, label, edges, order)

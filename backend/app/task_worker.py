@@ -711,13 +711,13 @@ class TaskWorker:
                 else:
                     generated = await self._run_script(task, llm, args, stopped)
                 async with self.sessions() as db:
-                    await TaskService(db).report_progress(task.id, progress=None, stage='assembling_storyboard')
+                    await TaskService(db).report_progress(task.id, progress=25, stage='assembling_storyboard')
                     await db.commit()
             if harness and args.get('model_aware_production') and args.get('production_capability') and not source_id:
                 async with self.sessions() as db:
                     latest = (await db.get(Task, task.id)).result or {}
                     if not await self._save_storyboard_checkpoint(db, task, {**latest, **self._storyboard_draft_data(generated)},
-                                                                   'assembling_storyboard'):
+                                                                   'assembling_storyboard', progress=30):
                         return
                 stopped.clear()
                 generated = await self._run_script(task, harness, {**args, 'draft': generated}, stopped,
@@ -1128,29 +1128,33 @@ class TaskWorker:
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
-        from app.services.directing.storyboard_prompt import writing_inputs, input_identity, write_video_prompt, apply_video_prompt
+        from app.services.directing.storyboard_prompt import (
+            writing_inputs, input_identity, write_video_prompt, apply_video_prompt, sync_keyframe_image_prompt,
+        )
         from app.schemas.generation_canvas import VideoModelCard
         document = CanvasDocument.model_validate(checkpoint['document'])
         saved_cards = {card['id']: card for card in prior.get('document', {}).get('cards', [])}
         identities = dict(prior.get('prompt_inputs', {}))
         checkpoint['prompt_inputs'] = {}
         write_prompt = partial(write_video_prompt, guidance=llm.video_instructions) if isinstance(llm, StoryboardHarness) else write_video_prompt
-        for card in document.cards:
-            if not isinstance(card, VideoModelCard):
-                continue
+        video_cards = [card for card in document.cards if isinstance(card, VideoModelCard)]
+        total_units = max(len(video_cards), 1)
+        for index, card in enumerate(video_cards, 1):
             inputs = writing_inputs(document, card, task.input_snapshot['run_args'])
             if findings := checkpoint.get('prompt_repair', {}).get(card.id):
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
             identity = input_identity(inputs, previous.get('generated_prompt'))
+            step_progress = 35 + int(45 * (index - 1) / total_units)
             if identities.get(card.id) == identity and previous.get('generated_prompt'):
                 card.prompt = VideoModelCard.model_validate(previous).prompt
                 card.generated_prompt = VideoModelCard.model_validate(previous).generated_prompt
+                sync_keyframe_image_prompt(document, card)
             elif not card.generated_prompt or card.id in identities:
                 checkpoint['prompt_state'] = 'pending'
                 checkpoint['document'] = document.model_dump(mode='json')
                 async with self.sessions() as db:
-                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
+                    if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts', progress=step_progress):
                         raise DirectingOutputError('任务已取消')
                 stopped.clear()
                 writer_inputs = inputs
@@ -1160,10 +1164,14 @@ class TaskWorker:
                         writer_inputs = {**inputs, 'current_prompt': segments}
                 result = await self._run_script(task, llm, writer_inputs, stopped, execute=write_prompt)
                 apply_video_prompt(card, result)
+                sync_keyframe_image_prompt(document, card)
+            else:
+                sync_keyframe_image_prompt(document, card)
+            done_progress = 35 + int(45 * index / total_units)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, card.generated_prompt.model_dump(mode='json'))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
-                if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts'):
+                if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'writing_video_prompts', progress=done_progress):
                     raise DirectingOutputError('任务已取消')
         checkpoint['prompt_state'] = 'complete'
         if saved := task.input_snapshot.get('review_current_document'):
@@ -1176,7 +1184,7 @@ class TaskWorker:
                 checkpoint['effective_canvas'] = canvas_review_evidence(planned)
                 checkpoint['reviewed_plan_fingerprint'] = canvas_review_fingerprint(planned)
         async with self.sessions() as db:
-            if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'reviewing_storyboard'):
+            if not await self._save_storyboard_checkpoint(db, task, checkpoint, 'reviewing_storyboard', progress=85):
                 raise DirectingOutputError('任务已取消')
         return checkpoint
 
@@ -1284,10 +1292,11 @@ class TaskWorker:
                    if generated.production_conflicts else {})}
 
     @staticmethod
-    async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None, used_seconds=None):
+    async def _save_storyboard_checkpoint(db, task, checkpoint, stage, *, repair=None, used_seconds=None, progress=None):
         """Commit the resume point before external I/O, with cancellation taking precedence."""
         service = TaskService(db)
-        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage, repair=repair, used_seconds=used_seconds)
+        ready = await service.checkpoint_storyboard_review(task.id, checkpoint, stage=stage, repair=repair,
+                                                           used_seconds=used_seconds, progress=progress)
         if not ready:
             await service.finish(task.id, cancelled=True)
         await db.commit()
@@ -1329,7 +1338,7 @@ class TaskWorker:
             args = task.input_snapshot['run_args']
             inputs['interactive_basis'] = {key: args.get(key, []) for key in ('source_explanations', 'shooting_notes')}
             async with self.sessions.begin() as db:
-                await TaskService(db).report_progress(task.id, progress=None,
+                await TaskService(db).report_progress(task.id, progress=94 if repair else 88,
                     stage='rechecking_storyboard' if repair else 'reviewing_storyboard')
         stopped.clear()
         review = await self._run_script(task, llm, inputs, stopped, execute=review_storyboard)

@@ -88,6 +88,7 @@ class SceneCanvasService(WorkspaceService):
                 can_open=bool(row.applied_task or not task or task.original_target == row.id),
                 latest_storyboard=StoryboardTaskSummary(
                     canvas_id=row.id, task_id=task.id, status=TaskStatus(task.status), stage=task.stage, error=task.error_message,
+                    progress=task.progress,
                     candidate_available=bool(candidate and candidate.id == task.id), retry_of_task_id=task.retry_of_task_id,
                     review_state=review_state(task.status, task.review_state or ('pending' if task.review_retry_from else None)),
                 ) if task else None,
@@ -129,7 +130,7 @@ class SceneCanvasService(WorkspaceService):
         ).subquery()
         original_task = aliased(Task)
         rows = await self.db.execute(select(
-            Task.id, Task.status, Task.stage, Task.error_message, Task.retry_of_task_id, ranked.c.canvas_id,
+            Task.id, Task.status, Task.stage, Task.progress, Task.error_message, Task.retry_of_task_id, ranked.c.canvas_id,
             Task.input_snapshot['reextract_canvas_id'].as_string().label('reextract_target'),
             original_task.input_snapshot['reextract_canvas_id'].as_string().label('original_target'),
             Task.result['base_revision'].as_integer().label('base_revision'),

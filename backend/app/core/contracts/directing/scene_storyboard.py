@@ -300,6 +300,7 @@ class StoryboardTaskSummary(SceneObjectTaskRead):
     """轻量任务状态，用于离开后恢复查看。"""
 
     canvas_id: Identity
+    progress: int | None = None
     candidate_available: bool = False
     retry_of_task_id: Identity | None = None
     review_state: Literal['pending', 'incomplete', 'passed', 'warning', 'conflict', 'accepted', 'stale'] | None = None

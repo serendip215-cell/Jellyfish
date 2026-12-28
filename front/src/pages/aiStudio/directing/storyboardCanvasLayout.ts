@@ -4,6 +4,9 @@ import { generationGroupBounds, type GenerationCanvasLayoutPolicy } from '../gen
 import type { GraphArrange, GraphSize } from '../generationCanvas/graphLayout'
 
 const gap = 64
+const pairGap = 44
+const shotGap = 104
+const rowGap = 88
 const narrowWidth = 700
 type Frame = CanvasPoint & GraphSize
 
@@ -16,31 +19,37 @@ function availableY(frame: Frame, occupied: Frame[], clearance = gap) {
   return y
 }
 
+const unitWidth = (ids: string[], sizes: Record<string, GraphSize>, itemGap = pairGap) =>
+  ids.reduce((width, id) => width + sizes[id].width + itemGap, 0) - itemGap
+
 const rowWidth = (row: string[], sizes: Record<string, GraphSize>) =>
   row.reduce((width, id) => width + sizes[id].width + gap, 0) - gap
 
-function videoRows(shots: string[][], sizes: Record<string, GraphSize>, width: number) {
-  const limit = width <= narrowWidth ? 0 : width - 160
-  const rows: string[][] = []
-  let row: string[] = []
-  const nextRow = () => { if (row.length) rows.push(row); row = [] }
-  for (const videos of shots) {
-    // 放得下的同镜头片段一起换行，较长镜头仍按顺序分行。
-    if (row.length && rowWidth(videos, sizes) <= limit && rowWidth([...row, ...videos], sizes) > limit) nextRow()
-    for (const id of videos) {
-      if (row.length && rowWidth([...row, id], sizes) > limit) nextRow()
-      row.push(id)
-    }
+function shotRows(shots: string[][], sizes: Record<string, GraphSize>, width: number) {
+  const limit = width <= narrowWidth ? 0 : Math.max(width - 140, 1180)
+  const rows: string[][][] = []
+  let row: string[][] = []
+  let currentWidth = 0
+  const nextRow = () => { if (row.length) rows.push(row); row = []; currentWidth = 0 }
+  for (const unit of shots) {
+    const w = unitWidth(unit, sizes, pairGap)
+    if (row.length && currentWidth + shotGap + w > limit) nextRow()
+    row.push(unit)
+    currentWidth = row.length === 1 ? w : currentWidth + shotGap + w
   }
   nextRow()
   return rows
+}
+
+function videoRows(shots: string[][], sizes: Record<string, GraphSize>, width: number) {
+  return shotRows(shots, sizes, width).map(row => row.flat())
 }
 
 /** 重提取只为新增卡安排位置，原坐标也是解除堆叠和撤销时的定位依据。 */
 function placeStoryboardAdditions(document: CanvasDocument, before: CanvasDocument): NonNullable<GenerationCanvasLayoutPolicy['placeAdditions']> {
   const previousIds = new Set(before.cards?.map(card => card.id))
   const storyboard = document.storyboard!
-  const modelIds = new Set(document.cards?.filter(card => card.type === 'model.video').map(card => card.id))
+  const modelIds = new Set(document.cards?.filter(card => card.type === 'model.video' || card.type === 'model.image').map(card => card.id))
   const videos = storyboard.shots.flatMap(shot => shot.model_card_ids).filter(id => modelIds.has(id))
   return (positions, retained, sizes, width) => {
     const added = new Set(Object.keys(storyboard.origins).filter(id => sizes[id] && !retained[id] && !previousIds.has(id)))
@@ -98,17 +107,25 @@ function placeStoryboardAdditions(document: CanvasDocument, before: CanvasDocume
 
 function placeVideoRows(shots: string[][], sizes: Record<string, GraphSize>, width: number) {
   const positions: Record<string, CanvasPoint> = {}
-  const rows = videoRows(shots, sizes, width)
+  const rows = shotRows(shots, sizes, width)
   let top = 0
+  let mainWidth = 0
   for (const row of rows) {
     let left = 0
-    for (const id of row) {
-      positions[id] = { x: left, y: top }
-      left += sizes[id].width + gap
-    }
-    top += Math.max(...row.map(id => sizes[id].height)) + gap
+    let rowHeight = 0
+    row.forEach((unit, unitIndex) => {
+      if (unitIndex > 0) left += shotGap
+      unit.forEach((id, cardIndex) => {
+        if (cardIndex > 0) left += pairGap
+        positions[id] = { x: left, y: top }
+        left += sizes[id].width
+        rowHeight = Math.max(rowHeight, sizes[id].height)
+      })
+    })
+    mainWidth = Math.max(mainWidth, left)
+    top += rowHeight + rowGap
   }
-  return { positions, mainWidth: Math.max(...rows.map(row => rowWidth(row, sizes))) }
+  return { positions, mainWidth }
 }
 
 const designStackId = (shotId?: string) => `storyboard-stack-${shotId || 'shared'}`
@@ -177,7 +194,7 @@ export function storyboardCanvasLayout(document: CanvasDocument, beforeApplicati
   const { storyboard } = document
   if (!storyboard) return
   const hidden = new Set(document.groups?.filter(group => group.kind === 'stack' || group.collapsed).flatMap(group => group.card_ids || []))
-  const videos = new Set(document.cards?.filter(card => card.type === 'model.video' && !hidden.has(card.id)).map(card => card.id))
+  const videos = new Set(document.cards?.filter(card => (card.type === 'model.video' || card.type === 'model.image') && !hidden.has(card.id)).map(card => card.id))
   const shots = storyboard.shots.map(shot => shot.model_card_ids.filter(id => videos.has(id))).filter(row => row.length)
   const anchorId = shots[0]?.[0]
   if (!anchorId) return
@@ -291,15 +308,32 @@ export function storyboardCanvasLayout(document: CanvasDocument, beforeApplicati
       }
       const shotGroups = new Set(document.storyboard?.shots.map(shot => shot.group_id))
       const shotCards = new Set(document.groups?.filter(group => shotGroups.has(group.id)).flatMap(group => group.card_ids || []))
+      const cardTypeById = new Map((document.cards || []).map(card => [card.id, card.type]))
+      const leftNodes: string[] = []
       for (const { id } of nodes) {
         if (positions[id]) continue
         if (shotCards.has(id)) {
           positions[id] = { x: mainWidth + gap, y: rightTop }
           rightTop += sizes[id].height + gap
         } else {
-          positions[id] = { x: -sizes[id].width - gap, y: leftTop }
-          leftTop += sizes[id].height + gap
+          leftNodes.push(id)
         }
+      }
+      // 左侧参考区按两列排布：右列放参考图卡（更靠近主制作区），左列放原文与描述卡。
+      const refIds = leftNodes.filter(id => cardTypeById.get(id)?.startsWith('reference.'))
+      const otherLeftIds = leftNodes.filter(id => !cardTypeById.get(id)?.startsWith('reference.'))
+      const refColWidth = refIds.length ? Math.max(...refIds.map(id => sizes[id].width)) : 0
+      const refX = -refColWidth - shotGap
+      let refY = leftTop
+      for (const id of refIds) {
+        positions[id] = { x: refX, y: refY }
+        refY += sizes[id].height + gap
+      }
+      const otherColRight = refIds.length ? refX - gap : -shotGap
+      let otherY = leftTop
+      for (const id of otherLeftIds) {
+        positions[id] = { x: otherColRight - sizes[id].width, y: otherY }
+        otherY += sizes[id].height + gap
       }
       return positions
     },

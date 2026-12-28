@@ -50,6 +50,15 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
   const editor = useGenerationCanvasEditor(projectId, task && (!interactive || canReviewRisks) ? canvas.id : null, false, persistSceneChange)
   const applied = task?.status === 'succeeded' && canvas.applied_storyboard_task_id === task.task_id
   const active = task?.status === 'queued' || task?.status === 'running'
+  useEffect(() => {
+    if (!taskId || !active) return
+    const timer = window.setInterval(() => {
+      void Directing.directingStoryboardGet({ projectId, chapterId, sequenceId, taskId })
+        .then(({ data }) => { if (mounted.current && data) setTask(data) })
+        .catch(() => {})
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [projectId, chapterId, sequenceId, taskId, active])
   const title = uiText(interactive ? '分镜生成助手' : '处理分镜提取结果')
   const ownership = editor.ownership
   const matched = editor.current?.scene?.chapter_id === chapterId && editor.current.scene.sequence_id === sequenceId
@@ -82,6 +91,7 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
         {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
         {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
           progress={task?.status === 'queued' ? uiText('分镜排队中') : storyboardTaskStage(task?.stage ?? displayedTask?.stage)}
+          progressPercent={task?.progress ?? displayedTask?.progress}
           applied={applied} onEnter={onEnter} historicalFailure={historical || !displayedTask}
           resultDetails={applied && <StoryboardContinuitySummary projectId={projectId} canvasId={canvas.id} taskId={taskId} />} />
           : !error && <WorkbenchChatStatus title={uiText("分镜正在生成，关闭助手后会继续。")} />}

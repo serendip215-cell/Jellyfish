@@ -144,6 +144,7 @@ class SceneStoryboardService(SceneObjectService):
             'id': item.id, 'kind': item.kind, 'name': item.name, 'excerpt': item.excerpt,
             'asset_id': item.asset_id if (item.kind, item.asset_id) in available else None,
             'image_file_id': None,
+            'has_image': bool(item.image_file_id),
             'reference_unavailable': item.reference_state == 'unavailable',
         } for item in objects.objects]
 
@@ -840,6 +841,7 @@ class SceneStoryboardService(SceneObjectService):
         stored = task.review_state if hasattr(task, 'review_state') else (task.result or {}).get('review_state')
         retry_from = task.review_retry_from if hasattr(task, 'review_retry_from') else task.input_snapshot.get('review_retry_from')
         return StoryboardTaskSummary(**self.task_read(task).model_dump(), canvas_id=canvas_id,
+            progress=getattr(task, 'progress', None),
             candidate_available=candidate_available, retry_of_task_id=task.retry_of_task_id,
             review_state=review_state(task.status, stored or ('pending' if retry_from else None)))
 
@@ -1018,8 +1020,10 @@ class SceneStoryboardService(SceneObjectService):
         prior = None
         if previous and previous.kind == STORYBOARD_KIND and previous.target_id == task.target_id and previous.project_id == self.project_id and previous.status == TaskStatus.succeeded:
             prior = StoryboardCandidate.from_task_result(previous.result).document
+        run_args = storyboard_run_args(task)
         return plan_application(current, candidate, body, prior=prior,
-                                production_capability=storyboard_run_args(task).get('production_capability'))
+                                production_capability=run_args.get('production_capability'),
+                                keyframe_image_capability=run_args.get('keyframe_image_capability'))
 
     @staticmethod
     def _plan_saved_check(task: Task, current: CanvasDocument, body: StoryboardApplication) -> tuple[CanvasDocument, StoryboardDiff]:

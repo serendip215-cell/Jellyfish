@@ -83,7 +83,8 @@ def _retain_edge_ids(current: CanvasDocument, candidate: CanvasDocument) -> Canv
 
 def plan_application(current: CanvasDocument, candidate: CanvasDocument,
                      command: StoryboardApplication, *, prior: CanvasDocument | None = None,
-                     production_capability: dict | None = None) -> tuple[CanvasDocument, StoryboardDiff]:
+                     production_capability: dict | None = None,
+                     keyframe_image_capability: dict | None = None) -> tuple[CanvasDocument, StoryboardDiff]:
     """Resolve stable identities and preserve the actual document outside extraction ownership."""
     candidate = _retain_edge_ids(current, candidate)
     previous = {card.id: card for card in current.cards}
@@ -164,7 +165,9 @@ def plan_application(current: CanvasDocument, candidate: CanvasDocument,
                 'card_ids': [*(existing.card_ids if existing else []), *new_members],
             })
     capability = production_capability or {}
-    shots = carry_reference_choices(current, candidate, final, keep, edges, order, capability.get('input_ports', []), invalidated)
+    keyframe_ports = (keyframe_image_capability or {}).get('input_ports') if keyframe_image_capability else None
+    shots = carry_reference_choices(current, candidate, final, keep, edges, order, capability.get('input_ports', []), invalidated,
+                                    keyframe_ports=keyframe_ports)
     continuity, impacts = carry_visual_continuity(current, shots, previous, final, edges, order, adoption, capability)
     document = current.model_copy(update={'cards': list(final.values()), 'edges': edges,
         'input_order': order, 'groups': [group for group in groups.values() if group.card_ids],

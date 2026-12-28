@@ -32,11 +32,12 @@ function activeTask(task?: StoryboardTaskSummary | null) {
 function taskLabel(task: StoryboardTaskSummary) {
   if (task.status === 'queued') return uiText("分镜排队中")
   const stage = storyboardTaskStage(task.stage)
-  if (stage) return stage
+  const pct = typeof task.progress === 'number' && task.status === 'running' ? ` ${task.progress}%` : ''
+  if (stage) return `${stage}${pct}`
   if (task.review_state === 'incomplete') return uiText("分镜审查未完成，草案已保留")
   if (task.review_state === 'conflict') return uiText("分镜存在设计冲突")
   if (task.review_state === 'warning') return uiText("部分连续性依据不足")
-  if (task.status === 'running') return uiText("正在提取分镜")
+  if (task.status === 'running') return `${uiText("正在提取分镜")}${pct}`
   if (task.status === 'failed') return uiText("分镜失败")
   if (task.status === 'cancelled') return uiText("分镜已取消")
   return uiText("分镜生成成功")

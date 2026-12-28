@@ -1,4 +1,4 @@
-import { Alert, Button, Space } from 'antd'
+import { Alert, Button, Progress, Space } from 'antd'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { WorkbenchConfirmationActions } from '../../../components/workbench/WorkbenchConfirmationActions'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
@@ -14,10 +14,11 @@ import { StoryboardIssueSections } from './StoryboardIssueSections'
 import { StoryboardFailureSections } from './StoryboardFailureSections'
 import { clearStoryboardFeedbackIntent, isRejectedStoryboardFeedback, readStoryboardFeedbackIntent, saveStoryboardFeedbackIntent } from './storyboardFeedbackIntent'
 
-export function StoryboardConversation({ taskId, active, progress, applied, onEnter, resultDetails, historicalFailure }: {
+export function StoryboardConversation({ taskId, active, progress, progressPercent, applied, onEnter, resultDetails, historicalFailure }: {
   taskId: string
   active: boolean
   progress?: string
+  progressPercent?: number | null
   applied: boolean
   onEnter?: () => void
   resultDetails?: ReactNode
@@ -155,6 +156,17 @@ export function StoryboardConversation({ taskId, active, progress, applied, onEn
       {questionContext(question)}
       {answerError && <Alert showIcon type="error" message={answerError} />}
     </WorkbenchChatDecision> : running &&
-      <WorkbenchChatStatus title={progress ?? uiText('分镜正在生成，关闭助手后会继续。')}>{callDetails}</WorkbenchChatStatus>}
+      <WorkbenchChatStatus title={
+        typeof progressPercent === 'number'
+          ? `${progress ?? uiText('分镜正在生成')}（${progressPercent}%）`
+          : (progress ?? uiText('分镜正在生成，关闭助手后会继续。'))
+      }>
+        {typeof progressPercent === 'number' && (
+          <div style={{ marginTop: 8, maxWidth: 360 }}>
+            <Progress percent={progressPercent} size="small" status="active" />
+          </div>
+        )}
+        {callDetails}
+      </WorkbenchChatStatus>}
   </>
 }

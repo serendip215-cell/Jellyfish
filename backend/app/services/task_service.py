@@ -312,7 +312,7 @@ class TaskService:
             await self._sync_target(row)
 
     async def checkpoint_storyboard_review(self, task_id: str, draft: dict, *, stage: str, repair: dict | None = None,
-                                           used_seconds: float | None = None) -> bool:
+                                           used_seconds: float | None = None, progress: int | None = None) -> bool:
         """Persist the validated draft and repair progress before calling the model."""
         row = await self._lock(task_id)
         if (row is None or row.kind not in ('directing_storyboard', 'directing_storyboard_check')
@@ -326,6 +326,8 @@ class TaskService:
             self._storyboard_event(row, 'storyboard.message', message.model_dump(mode='json'))
         row.result = deepcopy(draft)
         row.stage = stage
+        if progress is not None:
+            row.progress = max(0, min(100, progress))
         if repair:
             state = row.storyboard_interaction or {}
             scopes = (state.get('repair') or {}).get('attempted_scopes', [])

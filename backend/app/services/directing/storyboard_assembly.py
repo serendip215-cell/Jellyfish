@@ -443,7 +443,11 @@ class StoryboardAssembly:
         keyframe_model = None
         keyframe_cap = self.args.get('keyframe_image_capability') or {}
         keyframe_model_id = self.args.get('keyframe_image_model_id')
-        available = {row['id'] for row in self.args['objects'] if row.get('image_file_id') or row.get('asset_id')} if mode_aware else None
+        available = {
+            row['id'] for row in self.args['objects']
+            if row.get('has_image', bool(row.get('image_file_id') or row.get('asset_id')))
+        } if mode_aware else None
+        object_meta = {row['id']: row for row in self.args['objects']}
         eligible_objects = [
             object_key for object_key in object_keys
             if object_key not in excluded
@@ -468,9 +472,31 @@ class StoryboardAssembly:
                                         model_id=keyframe_model_id, config=kf_config)
             for source in sources:
                 self._adopt(source, 'text', keyframe_model, 'text')
-            for object_key in eligible_objects:
+            priority_rank = {'character': 0, 'scene': 1, 'place': 1, 'prop': 2}
+            max_refs = keyframe_cap.get('max_reference_images') or 3
+            prioritized = sorted(
+                eligible_objects,
+                key=lambda obj_key: (
+                    priority_rank.get((object_meta.get(obj_key) or {}).get('kind', ''), 3),
+                    eligible_objects.index(obj_key),
+                ),
+            )[:max_refs]
+            ref_segments = []
+            for idx, object_key in enumerate(prioritized):
                 _, reference = self.objects[object_key]
-                self._adopt(reference, 'image', keyframe_model, 'image')
+                binding_id = self._adopt(reference, 'image', keyframe_model, 'image')
+                if idx > 0:
+                    ref_segments.append({'id': self._id(f'{key}:kf:sep:{idx}'), 'kind': 'text', 'text': '、'})
+                ref_segments.append({'id': self._id(f'{key}:kf:ref:{object_key}'), 'kind': 'reference', 'binding_id': binding_id})
+            excerpt_text = (evidence.get('excerpt') or '').strip()
+            ratio_hint = f'{target_ratio}竖幅' if target_ratio == '9:16' else (target_ratio or '')
+            keyframe_model['prompt'] = {'segments': [
+                {'id': self._id(f'{key}:kf:intro'), 'kind': 'text',
+                 'text': f'严格保持参考图（'},
+                *ref_segments,
+                {'id': self._id(f'{key}:kf:body'), 'kind': 'text',
+                 'text': f'）中的人物五官、发型、服装及场景环境完全一致。首帧静态影视剧照{f"（{ratio_hint}）" if ratio_hint else ""}：{excerpt_text}'},
+            ]}
             self._adopt(keyframe_model, 'image', model, 'first_frame')
         elif capability and (not mode_aware or segment and segment.mode == 'subject_reference'):
             port = 'image' if modality == 'image' else 'subject_image'

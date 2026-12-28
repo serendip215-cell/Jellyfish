@@ -161,3 +161,39 @@ def apply_video_prompt(card, result):
         {'id': uuid4().hex, 'kind': part.kind, **({'text': part.text} if part.kind == 'text' else {'binding_id': part.binding_id})}
         for part in result.segments]})
     card.generated_prompt = GeneratedVideoPrompt(designs=result.designs)
+
+
+def sync_keyframe_image_prompt(document: CanvasDocument, video_card: VideoModelCard) -> None:
+    """Populate the upstream bridged keyframe ImageModelCard prompt from the compiled video prompt."""
+    from app.schemas.generation_canvas import ImageModelCard
+    cards = {card.id: card for card in document.cards}
+    first_frame_binding = next((b for b in video_card.input_bindings if b.input_port == 'first_frame'), None)
+    if not first_frame_binding:
+        return
+    keyframe_card = cards.get(first_frame_binding.source.card_id)
+    if not isinstance(keyframe_card, ImageModelCard):
+        return
+    # Extract visual opening text from the compiled video prompt, removing sound/dialogue-only tails.
+    raw_text = ''.join(part.text for part in video_card.prompt.segments if part.kind == 'text').strip()
+    if not raw_text:
+        return
+    # Strip trailing audio-only sentence ("声音：..." / "音效：...") since a still image has no audio.
+    visual_text = re.sub(r'[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$', '', raw_text).strip()
+    if not visual_text:
+        visual_text = raw_text
+    if len(visual_text) > 360:
+        visual_text = visual_text[:360].rsplit('。', 1)[0] + '。'
+    image_bindings = [b for b in keyframe_card.input_bindings if b.input_port == 'image']
+    segments: list[dict] = []
+    if image_bindings:
+        segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '严格保持参考图（'})
+        for idx, binding in enumerate(image_bindings):
+            if idx > 0:
+                segments.append({'id': uuid4().hex, 'kind': 'text', 'text': '、'})
+            segments.append({'id': uuid4().hex, 'kind': 'reference', 'binding_id': binding.id})
+        segments.append({'id': uuid4().hex, 'kind': 'text',
+                         'text': f'）中的人物五官、发型、服装与场景环境完全一致。本镜头首帧静态画面（写实影视剧照质感，不要出现字幕或文字）：{visual_text}'})
+    else:
+        segments.append({'id': uuid4().hex, 'kind': 'text',
+                         'text': f'本镜头首帧静态画面（写实影视剧照质感，不要出现字幕或文字）：{visual_text}'})
+    keyframe_card.prompt = PromptDocument.model_validate({'segments': segments})

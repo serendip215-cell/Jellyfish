@@ -250,44 +250,58 @@ export function CanvasBatchRunner({
   ]
 
   return (
-    <Space size={8}>
+    <Space size={10}>
       <Dropdown menu={{ items: menuItems }} trigger={['click']} disabled={!editable}>
-        <Button
-          type="primary"
-          icon={<PlayCircleOutlined />}
+        <button
+          type="button"
           disabled={!editable}
           style={{
-            background: '#2563eb',
-            color: '#ffffff',
-            border: 'none',
-            fontWeight: 600,
-            height: 32,
-            padding: '0 14px',
-            borderRadius: 8,
-            boxShadow: '0 2px 8px rgba(37, 99, 235, 0.28)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            background: '#eff6ff',
+            color: '#1d4ed8',
+            border: '1.5px solid #2563eb',
+            fontWeight: 700,
+            fontSize: 15,
+            height: 38,
+            padding: '0 18px',
+            borderRadius: 10,
+            cursor: editable ? 'pointer' : 'not-allowed',
+            opacity: editable ? 1 : 0.5,
+            boxShadow: '0 2px 8px rgba(37, 99, 235, 0.14)',
+            whiteSpace: 'nowrap',
           }}
         >
-          {uiText('一键批量生成')} <DownOutlined />
-        </Button>
+          <PlayCircleOutlined style={{ fontSize: 16 }} />
+          <span>{uiText('一键批量生成')}</span>
+          <DownOutlined style={{ fontSize: 12 }} />
+        </button>
       </Dropdown>
       {allVideos.length > 0 && (
-        <Button
-          icon={<DownloadOutlined />}
-          loading={merging}
-          disabled={readyVideoCount === 0}
+        <button
+          type="button"
+          disabled={readyVideoCount === 0 || merging}
           onClick={() => void mergeAndDownloadVideo()}
           style={{
-            background: readyVideoCount > 0 ? '#059669' : '#f1f5f9',
-            color: readyVideoCount > 0 ? '#ffffff' : '#64748b',
-            border: readyVideoCount > 0 ? 'none' : '1px solid #cbd5e1',
-            fontWeight: 600,
-            height: 32,
-            padding: '0 12px',
-            borderRadius: 8,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            background: readyVideoCount > 0 ? '#ecfdf5' : '#f8fafc',
+            color: readyVideoCount > 0 ? '#047857' : '#64748b',
+            border: readyVideoCount > 0 ? '1.5px solid #10b981' : '1.5px solid #cbd5e1',
+            fontWeight: 700,
+            fontSize: 15,
+            height: 38,
+            padding: '0 16px',
+            borderRadius: 10,
+            cursor: readyVideoCount > 0 && !merging ? 'pointer' : 'not-allowed',
+            whiteSpace: 'nowrap',
           }}
         >
-          {uiText('合成整场视频')} ({readyVideoCount}/{allVideos.length})
-        </Button>
+          {merging ? <Spin size="small" /> : <DownloadOutlined style={{ fontSize: 16 }} />}
+          <span>{uiText('合成整场视频')} ({readyVideoCount}/{allVideos.length})</span>
+        </button>
       )}
     </Space>
   )

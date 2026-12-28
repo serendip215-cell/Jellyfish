@@ -438,7 +438,7 @@ async def get_video_generation_options(
             provider="",
             model_id="",
             model_name="",
-            allowed_ratios=["16:9"],
+            allowed_ratios=["16:9", "9:16", "1:1", "3:4", "4:3"],
             default_ratio="16:9",
             supports_subject_image_reference=False,
             supports_subject_video_reference=False,

@@ -412,15 +412,17 @@ class StoryboardAssembly:
                          'binding_id': binding_id, 'active': binding_id in active_ids})
         return uses
 
-    def _production(self, key, sources, evidence, object_keys, *, segment=None, seconds=None, targets=(), excluded=()) -> dict:
+    def _production(self, key, sources, evidence, object_keys, *, segment=None, seconds=None, targets=(), excluded=()) -> tuple[dict, dict | None]:
         capability = self.args.get('production_capability')
         modality = self.production_modality
+        preferred_ratio = self.args.get('preferred_video_ratio') or '16:9'
         config = {}
         if capability and modality == 'image':
             config['count'] = capability['min_count']
         if capability and modality == 'video':
             ratios = capability['ratios']
-            config['ratio'] = segment.ratio if segment else '16:9' if '16:9' in ratios else next(iter(ratios), None)
+            default_ratio = preferred_ratio if preferred_ratio in ratios else ('16:9' if '16:9' in ratios else next(iter(ratios), None))
+            config['ratio'] = segment.ratio if segment else default_ratio
             minimum, maximum = capability['min_seconds'], capability['max_seconds']
             if segment:
                 config['seconds'] = segment.seconds
@@ -438,17 +440,46 @@ class StoryboardAssembly:
             if modality == 'image' and source['id'] in image_targets:
                 model.setdefault('frame_targets', []).append({'binding_id': binding_id, 'state_id': image_targets[source['id']]})
         mode_aware = modality == 'video' and self.args.get('model_aware_production')
-        if capability and (not mode_aware or segment and segment.mode == 'subject_reference'):
-            port = 'image' if modality == 'image' else 'subject_image'
-            available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
-            for object_key in object_keys:
+        keyframe_model = None
+        keyframe_cap = self.args.get('keyframe_image_capability') or {}
+        keyframe_model_id = self.args.get('keyframe_image_model_id')
+        available = {row['id'] for row in self.args['objects'] if row.get('image_file_id')} if mode_aware else None
+        eligible_objects = [
+            object_key for object_key in object_keys
+            if object_key not in excluded
+            and (available is None or object_key in available)
+            and (self.objects[object_key][1].get('image_binding') or self.objects[object_key][1].get('scene_object_source'))
+        ]
+        use_keyframe_bridge = bool(
+            modality == 'video'
+            and capability
+            and 'subject_image' not in capability.get('input_ports', [])
+            and 'first_frame' in capability.get('input_ports', [])
+            and keyframe_model_id
+            and 'image' in keyframe_cap.get('input_ports', [])
+            and eligible_objects
+        )
+        if use_keyframe_bridge:
+            kf_config = {'count': keyframe_cap.get('min_count', 1)}
+            target_ratio = config.get('ratio') or preferred_ratio
+            if target_ratio:
+                kf_config['target_ratio'] = target_ratio
+            keyframe_model = self._card(key + ':keyframe', 'model.image', sources=[evidence],
+                                        model_id=keyframe_model_id, config=kf_config)
+            for source in sources:
+                self._adopt(source, 'text', keyframe_model, 'text')
+            for object_key in eligible_objects:
                 _, reference = self.objects[object_key]
-                if object_key in excluded or (available is not None and object_key not in available):
-                    continue
-                if (reference.get('image_binding') or reference.get('scene_object_source')) and port in capability['input_ports']:
+                self._adopt(reference, 'image', keyframe_model, 'image')
+            self._adopt(keyframe_model, 'image', model, 'first_frame')
+        elif capability and (not mode_aware or segment and segment.mode == 'subject_reference'):
+            port = 'image' if modality == 'image' else 'subject_image'
+            for object_key in eligible_objects:
+                _, reference = self.objects[object_key]
+                if port in capability['input_ports']:
                     self._adopt(reference, 'image', model, port,
                                 subject_name=reference['name'] if modality == 'video' else None)
-        return model
+        return model, keyframe_model
 
     def _story_cards(self, key, shot, shot_id, ordinal):
         visible = shot.visible_result or StoryboardField(state='fact', text=shot.excerpt, excerpt=shot.excerpt)
@@ -513,12 +544,17 @@ class StoryboardAssembly:
             sources += [designs[piece.key] for piece in pieces]
             continuity_subjects = [piece.design.object_id for piece in pieces if piece.carries_subject]
             objects = list(dict.fromkeys([*objects, *continuity_subjects]))
-            model = self._production(model_key, sources, evidence, objects,
+            model, keyframe_model = self._production(model_key, sources, evidence, objects,
                 segment=configuration, seconds=shot.estimated_seconds, targets=targets,
                 excluded=self.args.get('excluded_production_references', {}).get(shot.id, ()))
+            if keyframe_model:
+                cards.append(keyframe_model)
+                models.append(keyframe_model['id'])
+                uses.extend(self._reference_uses(keyframe_model, objects))
             cards.append(model)
             models.append(model['id'])
-            uses.extend(self._reference_uses(model, objects))
+            if not keyframe_model:
+                uses.extend(self._reference_uses(model, objects))
             if configuration and (segment or shot.planned_frame_mode):
                 execution = configuration.model_dump(include={'seconds', 'resolution', 'mode', 'start_state',
                     'end_state', 'cut_reason'}, exclude_none=True) if configuration.mode else {}

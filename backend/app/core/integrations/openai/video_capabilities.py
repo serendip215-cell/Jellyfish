@@ -4,16 +4,27 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from app.core.contracts.video_generation import AudioCapability
 from app.core.integrations.video_capabilities import ALLOWED_RATIOS, VideoModelCapability
 
 if TYPE_CHECKING:
     from app.core.contracts.video_generation import VideoGenerationInput
+
+_OPENAI_NATIVE_AUDIO = AudioCapability(declaration="supported", connected=True)
 
 _OPENAI_DEFAULT = VideoModelCapability(
     supports_seed=True,
     supports_watermark=True,
     allowed_ratios=set(ALLOWED_RATIOS),
     default_ratio="16:9",
+    min_seconds=1,
+    max_seconds=10,
+    native_audio_output=_OPENAI_NATIVE_AUDIO,
+    default_audio=True,
+    seconds_by_resolution={
+        "720p": (5, 6, 7, 8, 9, 10),
+        "1080p": (5, 6, 7, 8, 9, 10),
+    },
 )
 
 # key: 模型前缀（小写）

@@ -53,19 +53,30 @@ def plan_storyboard_production(harness, args):
     """Reuse a validated story draft and retain concrete capability conflicts beside it."""
     draft = args['draft']
     capability = CanvasModelCapability.model_validate(args['production_capability'])
-    planner = StoryboardProductionPlanner(capability, draft, args['objects'],
-                                          args.get('excluded_production_references', {}))
+    keyframe_cap = args.get('keyframe_image_capability') or {}
+    keyframe_image_available = bool(
+        args.get('keyframe_image_model_id') and 'image' in (keyframe_cap.get('input_ports') or ())
+    )
+    planner = StoryboardProductionPlanner(
+        capability, draft, args['objects'],
+        args.get('excluded_production_references', {}),
+        preferred_ratio=args.get('preferred_video_ratio') or '16:9',
+        keyframe_image_available=keyframe_image_available,
+    )
     return planner.plan(harness, draft, f'{harness.design_instructions}\n{harness.video_instructions}')
 
 
 class StoryboardProductionPlanner:
     """Choose modes from real available references and validate every proposed output."""
 
-    def __init__(self, capability, draft, objects, excluded):
+    def __init__(self, capability, draft, objects, excluded, *,
+                 preferred_ratio: str = '16:9', keyframe_image_available: bool = False):
         self.capability = capability
         self.references = {row['id'] for row in objects if row.get('image_file_id')}
         self.design = StoryboardDesignPlan(draft)
         self.excluded = excluded
+        self.preferred_ratio = preferred_ratio
+        self.keyframe_image_available = keyframe_image_available
 
     def plan(self, harness, draft, guidance):
         """Arrange only shots whose estimate or independent occurrences require it."""
@@ -102,10 +113,24 @@ class StoryboardProductionPlanner:
                        and piece.scope.applies(shot.id, 'video', conditions, occurrence.id if occurrence else None)}
             references = self.references.intersection((*objects, *carried))
             reference_count = len(references.difference(self.excluded.get(shot.id, ())))
-            mode = shot.planned_frame_mode or ('subject_reference' if reference_count else 'text_to_video')
+            keyframe_bridge = (
+                reference_count > 0
+                and not shot.planned_frame_mode
+                and 'subject_image' not in self.capability.input_ports
+                and self.keyframe_image_available
+                and 'first_frame' in self.capability.input_ports
+            )
+            mode = (
+                shot.planned_frame_mode
+                or ('first_frame' if keyframe_bridge else 'subject_reference' if reference_count else 'text_to_video')
+            )
             frame_count = {'first_frame': 1, 'first_last_frames': 2}.get(mode, 0)
-            # The common canvas cannot combine required subjects with frame input.
-            available = [] if frame_count and reference_count else self._options(mode, frame_count or reference_count)
+            # The common canvas cannot combine required subjects with frame input,
+            # unless an upstream keyframe image card bridges references into first_frame.
+            if keyframe_bridge:
+                available = self._options('first_frame', 1)
+            else:
+                available = [] if frame_count and reference_count else self._options(mode, frame_count or reference_count)
             if index and not reference_count and not shot.planned_frame_mode:
                 available += self._options('first_frame', 1)
             units.append({'id': occurrence.id if occurrence else shot.id,
@@ -134,7 +159,10 @@ class StoryboardProductionPlanner:
             or 0 in (capability.max_images_per_subject, capability.max_media_per_subject)
         ):
             return []
-        ratios = sorted(canvas_video_ratios(capability, mode), key=lambda ratio: (ratio != '16:9', ratio))
+        ratios = sorted(
+            canvas_video_ratios(capability, mode),
+            key=lambda ratio: (ratio != self.preferred_ratio, ratio != '16:9', ratio),
+        )
         if not ratios:
             return []
         default = capability.video_default_outputs.get(mode)

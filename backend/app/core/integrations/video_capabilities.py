@@ -96,7 +96,10 @@ def describe_video_modes(
                     values = sorted({value for value in duration if value >= low and (high is None or value <= high)})
                     if values:
                         duration_options[resolution] = values
-        kling_resolution = provider == "kling" and mode in capability.default_output_by_mode
+        kling_resolution = (
+            (provider == "kling" and mode in capability.default_output_by_mode)
+            or (provider == "openai" and bool(capability.seconds_by_resolution) and mode in supported_modes)
+        )
         if kling_resolution:
             declared = rule.duration_by_resolution
             for resolution, seconds in capability.seconds_by_resolution.items():

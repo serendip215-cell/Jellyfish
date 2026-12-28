@@ -18,7 +18,7 @@ from app.core.contracts.directing.scene_storyboard import (SceneStoryboard, Stor
 from app.core.contracts.task import TERMINAL_TASK_STATUSES, TaskStatus
 from app.models.generation_canvas import CanvasSaveReceipt, GenerationCanvas
 from app.models.llm import Model, ModelCategoryKey, Provider
-from app.models.studio import FileItem, FileUsage
+from app.models.studio import FileItem, FileUsage, Project
 from app.models.task import Task
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasModelCapability, CanvasRead, CanvasSave, CreativeBasisCard
 from app.services.directing.shooting_explanations import scene_shooting_notes
@@ -513,6 +513,25 @@ class SceneStoryboardService(SceneObjectService):
             raise ValueError('请选择可用的视频生产模型')
         return option.capability
 
+    async def _keyframe_image_and_ratio(self) -> dict:
+        """Resolve project preferred ratio and default edit-capable image model for keyframe bridging."""
+        from app.services.llm.manage import get_or_create_settings
+        extras: dict = {}
+        project = await self.db.get(Project, self.project_id)
+        if project and getattr(project, 'default_video_ratio', None):
+            extras['preferred_video_ratio'] = project.default_video_ratio
+        settings = await get_or_create_settings(self.db)
+        image_model_id = getattr(settings, 'default_image_model_id', None)
+        if image_model_id:
+            try:
+                img_cap = await model_capability(self.db, image_model_id)
+            except Exception:
+                img_cap = None
+            if img_cap and 'image' in img_cap.input_ports:
+                extras['keyframe_image_model_id'] = image_model_id
+                extras['keyframe_image_capability'] = img_cap.model_dump(mode='json')
+        return extras
+
     @staticmethod
     def _design_only(task: Task, document: CanvasDocument) -> bool:
         snapshot = task.input_snapshot
@@ -539,7 +558,8 @@ class SceneStoryboardService(SceneObjectService):
         await self._ensure_no_active_storyboard(sequence_id, canvas.id)
         capability = await self._interactive_video_capability(body.production_model_id)
         production = await self.db.get(Model, body.production_model_id)
-        args = {**snapshot['run_args'], 'production_model_id': body.production_model_id,
+        extras = await self._keyframe_image_and_ratio()
+        args = {**snapshot['run_args'], **extras, 'production_model_id': body.production_model_id,
                 'production_model_name': production.name, 'production_capability': capability.model_dump(mode='json'), 'model_aware_production': True}
         return await self._queue_storyboard_production(sequence_id, source.provider_id, {
             **snapshot, 'storyboard_request': request, 'production_plan_source': task_id, 'run_args': args,
@@ -664,11 +684,13 @@ class SceneStoryboardService(SceneObjectService):
             fixed, basis = self._canvas_evidence(canvas)
             # Availability labels belong to confirmation, not frozen model inputs.
             model_objects = [{key: value for key, value in item.items() if key != 'reference_unavailable'} for item in frozen_objects]
+            extras = await self._keyframe_image_and_ratio()
             args = {'mode': body.mode, 'script_text': basis.text, 'source_version': fixed.chapter_version,
                     'source_explanations': fixed.source_explanations, 'source_start': basis.selection_start,
                     'shooting_notes': fixed.shooting_notes,
                     'objects': model_objects, 'scene_object_sequence_id': sequence_id, 'production_model_id': body.production_model_id, 'pending_modality': body.pending_modality or 'image',
                     'production_capability': capability.model_dump(mode='json') if capability else None,
+                    **extras,
                     **({'model_aware_production': True, 'production_model_name': production.name if production else None}
                        if body.interactive else {})}
         files = sorted({item['image_file_id'] for item in args['objects'] if item.get('image_file_id')})

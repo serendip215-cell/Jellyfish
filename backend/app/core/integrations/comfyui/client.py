@@ -13,7 +13,6 @@ import subprocess
 import tempfile
 import uuid
 import wave
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -21,6 +20,8 @@ import httpx
 
 from app.core.contracts.provider_media import MediaResult, PollObservation, ProviderImageInput, ProviderVideoInput
 from app.core.integrations.comfyui.catalog import WORKFLOWS_DIR, load_workflow_registry
+
+COMFYUI_TALK_MODEL = "comfyui/wan22-talk"
 
 _RATIO_DIMENSIONS: dict[str, tuple[int, int]] = {
     "9:16": (720, 1280),
@@ -30,6 +31,8 @@ _RATIO_DIMENSIONS: dict[str, tuple[int, int]] = {
     "4:3": (1024, 768),
     "21:9": (1344, 576),
 }
+
+_RESOLUTION_SHORT_SIDES: dict[str, int] = {"480p": 480, "720p": 720, "1080p": 1080}
 
 
 def _decode_data_url_or_b64(value: str) -> tuple[bytes, str]:
@@ -89,6 +92,37 @@ def seconds_to_wan_frames(seconds: float, fps: int = 16) -> int:
     return max(17, aligned)
 
 
+def frames_covering_seconds(seconds: float, fps: int = 16) -> int:
+    """返回不短于请求时长的 4n+1 帧数（向上取整），避免成片被截短。"""
+    raw = max(1, int(round(seconds * fps + 0.4999)))
+    return ((raw - 1 + 3) // 4) * 4 + 1
+
+
+def pad_wav_with_silence(raw_bytes: bytes, target_seconds: float) -> bytes | None:
+    """把 WAV 尾部补静音到目标时长；非 WAV 或缺字段时返回 None。"""
+    if raw_bytes[:4] != b"RIFF" or raw_bytes[8:12] != b"WAVE":
+        return None
+    try:
+        with wave.open(io.BytesIO(raw_bytes), "rb") as reader:
+            params = reader.getparams()
+            frames = reader.readframes(reader.getnframes())
+            rate = reader.getframerate()
+    except (wave.Error, EOFError):
+        return None
+    if rate <= 0:
+        return None
+    current_seconds = len(frames) / (rate * max(1, params.nchannels) * max(1, params.sampwidth))
+    extra_frames = int(round((target_seconds - current_seconds) * rate))
+    if extra_frames <= 0:
+        return raw_bytes
+    silence = b"\x00" * (extra_frames * max(1, params.nchannels) * max(1, params.sampwidth))
+    output = io.BytesIO()
+    with wave.open(output, "wb") as writer:
+        writer.setparams(params)  # pylint: disable=no-member
+        writer.writeframes(frames + silence)  # pylint: disable=no-member
+    return output.getvalue()
+
+
 def resolve_workflow_spec(model_name: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
     """按模型名查找对应工作流模板与元信息。"""
     target = (model_name or "").strip()
@@ -108,7 +142,16 @@ def _resolve_dimensions(ratio: str | None, size: str | None) -> tuple[int, int]:
         parts = size.lower().split("x", 1)
         if parts[0].isdigit() and parts[1].isdigit():
             return int(parts[0]), int(parts[1])
-    return _RATIO_DIMENSIONS.get(ratio or "9:16", (720, 1280))
+    base_width, base_height = _RATIO_DIMENSIONS.get(ratio or "9:16", (720, 1280))
+    short_side = _RESOLUTION_SHORT_SIDES.get((size or "").strip().lower())
+    if short_side is None:
+        return base_width, base_height
+    if short_side == 480 and (ratio or "9:16") == "9:16":
+        return 480, 832
+    scale = short_side / min(base_width, base_height)
+    width = max(16, int(round(base_width * scale / 16)) * 16)
+    height = max(16, int(round(base_height * scale / 16)) * 16)
+    return width, height
 
 
 def _substitute(node: Any, values: dict[str, Any]) -> Any:
@@ -288,25 +331,10 @@ async def submit_comfyui_prompt(
     headers = auth_headers(api_key)
     seed = int(input_.seed) if getattr(input_, "seed", None) is not None else random.randint(1, 2**31 - 1)
     is_image = isinstance(input_, ProviderImageInput)
-    effective_model = input_.model
+    model_name = input_.model
+    is_talk = not is_image and model_name == COMFYUI_TALK_MODEL
 
-    # Auto-clone dialogue via Qwen3-TTS and route spoken shots to InfiniteTalk (wan22-talk).
-    cloned_audio_remote: str | None = None
-    cloned_audio_bytes: bytes | None = None
-    if not is_image and not getattr(input_, "reference_audio", None) and getattr(input_, "voice_clone", None):
-        vc = input_.voice_clone
-        cloned_audio_remote, cloned_audio_bytes = await synthesize_qwen3_tts(
-            client,
-            base_url,
-            api_key,
-            ref_audio_data_url=vc["ref_audio_data_url"],
-            ref_text=vc.get("ref_text") or "",
-            target_text=vc["dialogue_text"],
-            seed=seed,
-        )
-        effective_model = "comfyui/wan22-talk"
-
-    spec, template = resolve_workflow_spec(effective_model)
+    spec, template = resolve_workflow_spec(model_name)
     fps = int(spec.get("fps") or 16)
     ref_count = len((input_.images or [])[:4]) if is_image else 0
     cleaned_prompt = _clean_comfyui_prompt(input_.prompt or "", is_image=is_image, ref_count=ref_count)
@@ -331,10 +359,9 @@ async def submit_comfyui_prompt(
             remote_name, _ = await _upload_url_or_b64(client, base_url, headers, ref.image_url, f"ref{idx}", ".png")
             values[f"{{{{REF_IMAGE_{idx}}}}}"] = remote_name
     else:
-        width, height = _resolve_dimensions(input_.ratio, None)
+        width, height = _resolve_dimensions(input_.ratio, input_.resolution)
         values["{{WIDTH}}"] = width
         values["{{HEIGHT}}"] = height
-        duration_sec = float(input_.seconds or 5)
         frames_ref = input_.frame_references
         if frames_ref and frames_ref.first_frame:
             remote_name, _ = await _upload_url_or_b64(client, base_url, headers, frames_ref.first_frame, "first", ".png")
@@ -343,20 +370,50 @@ async def submit_comfyui_prompt(
         if frames_ref and frames_ref.last_frame:
             remote_name, _ = await _upload_url_or_b64(client, base_url, headers, frames_ref.last_frame, "last", ".png")
             values["{{LAST_FRAME}}"] = remote_name
-        ref_audio = getattr(input_, "reference_audio", None)
-        if cloned_audio_remote and cloned_audio_bytes:
-            values["{{AUDIO_FILE}}"] = cloned_audio_remote
-            probed = probe_audio_duration_seconds(cloned_audio_bytes)
-            if probed and probed > 0:
-                duration_sec = probed + 0.4
-        elif ref_audio:
-            remote_audio, audio_bytes = await _upload_url_or_b64(client, base_url, headers, ref_audio, "audio", ".wav")
-            values["{{AUDIO_FILE}}"] = remote_audio
-            probed = probe_audio_duration_seconds(audio_bytes)
-            if probed and probed > 0:
-                duration_sec = probed + 0.3
-        values["{{SECONDS}}"] = round(duration_sec, 2)
-        values["{{FRAMES}}"] = seconds_to_wan_frames(duration_sec, fps=fps)
+        duration_sec = max(1.0, float(input_.seconds or 5))
+        if is_talk:
+            ref_audio = getattr(input_, "reference_audio", None)
+            voice_clone = getattr(input_, "voice_clone", None)
+            audio_remote: str | None = None
+            audio_bytes: bytes | None = None
+            if voice_clone and not ref_audio:
+                vc = voice_clone
+                audio_remote, audio_bytes = await synthesize_qwen3_tts(
+                    client,
+                    base_url,
+                    api_key,
+                    ref_audio_data_url=vc["ref_audio_data_url"],
+                    ref_text=vc.get("ref_text") or "",
+                    target_text=vc["dialogue_text"],
+                    seed=seed,
+                )
+            elif ref_audio:
+                audio_remote, audio_bytes = await _upload_url_or_b64(client, base_url, headers, ref_audio, "audio", ".wav")
+            else:
+                raise ValueError(
+                    "comfyui/wan22-talk 对口型工作流需要台词配音或参考音频：请为角色上传音色并写入台词，"
+                    "或改用 comfyui/wan22-i2v 生成无对白动作镜头"
+                )
+            frames = frames_covering_seconds(duration_sec, fps=fps)
+            target_audio_sec = frames / fps
+            probed = probe_audio_duration_seconds(audio_bytes) if audio_bytes else None
+            if probed is not None and probed > target_audio_sec + 0.1:
+                raise ValueError(
+                    f"台词配音时长 {probed:.1f} 秒，超过镜头时长 {duration_sec:g} 秒（可用 {target_audio_sec:.1f} 秒），"
+                    "请拆短台词或加长镜头"
+                )
+            if audio_bytes is not None:
+                padded = pad_wav_with_silence(audio_bytes, target_audio_sec)
+                if padded is not None and padded != audio_bytes:
+                    audio_remote = await upload_media(
+                        client, base_url, headers, padded, f"dialogue_{uuid.uuid4().hex[:10]}.wav", "audio/wav",
+                    )
+            values["{{AUDIO_FILE}}"] = audio_remote or ""
+            values["{{SECONDS}}"] = round(target_audio_sec, 2)
+            values["{{FRAMES}}"] = frames
+        else:
+            values["{{SECONDS}}"] = round(duration_sec, 2)
+            values["{{FRAMES}}"] = seconds_to_wan_frames(duration_sec, fps=fps)
 
     workflow = _substitute(copy.deepcopy(template), values)
     # Remove unused optional LoadImage / LoadAudio nodes whose file placeholder stayed empty

@@ -76,8 +76,8 @@
     "class_type": "ImageResizeKJv2",
     "inputs": {
       "image": ["10", 0],
-      "width": 480,
-      "height": 832,
+      "width": "{{WIDTH}}",
+      "height": "{{HEIGHT}}",
       "upscale_method": "lanczos",
       "keep_proportion": "crop",
       "pad_color": "0, 0, 0",
@@ -127,8 +127,8 @@
     "class_type": "WanVideoImageToVideoMultiTalk",
     "inputs": {
       "vae": ["5", 0],
-      "width": 480,
-      "height": 832,
+      "width": "{{WIDTH}}",
+      "height": "{{HEIGHT}}",
       "frame_window_size": 81,
       "motion_frame": 9,
       "force_offload": false,
@@ -173,7 +173,7 @@
       "pix_fmt": "yuv420p",
       "crf": 19,
       "save_metadata": true,
-      "trim_to_audio": true,
+      "trim_to_audio": false,
       "pingpong": false,
       "save_output": true
     }

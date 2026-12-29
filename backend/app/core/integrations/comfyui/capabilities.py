@@ -22,13 +22,13 @@ _COMFYUI_VIDEO_DEFAULT = VideoModelCapability(
     allowed_ratios=set(ALLOWED_RATIOS),
     default_ratio="9:16",
     min_seconds=1,
-    max_seconds=30,
+    max_seconds=6,
     native_audio_output=_COMFYUI_AUDIO_SUPPORTED,
     audio_reference_input=_COMFYUI_AUDIO_SUPPORTED,
     default_audio=True,
     seconds_by_resolution={
-        "720p": tuple(range(1, 31)),
-        "480p": tuple(range(1, 31)),
+        "720p": tuple(range(1, 7)),
+        "480p": tuple(range(1, 7)),
     },
 )
 

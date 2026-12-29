@@ -128,7 +128,7 @@ async def list_project_character_voices(db: AsyncSession, project_id: str) -> li
     return [dict(r) for r in rows]
 
 
-def extract_shot_dialogue_and_speaker(
+def extract_shot_dialogue_and_speaker(  # pylint: disable=too-many-return-statements
     prompt: str,
     character_voices: list[dict[str, Any]],
 ) -> tuple[str, dict[str, Any]] | None:
@@ -144,31 +144,48 @@ def extract_shot_dialogue_and_speaker(
     quotes = list(re.finditer(r"[“\"]([^”\"\n]{2,300})[”\"]", body))
     if not quotes:
         return None
-    dialogue_text = " ".join(m.group(1).strip() for m in quotes if m.group(1).strip()).strip()
+    voices_by_name = {
+        name: voice for voice in character_voices
+        if (name := (voice.get("name") or "").strip())
+    }
+    if not voices_by_name:
+        return None
+
+    def speaker_in(text: str) -> str | None:
+        best_name, best_pos = None, -1
+        for name in voices_by_name:
+            pos = text.rfind(name)
+            if pos > best_pos:
+                best_name, best_pos = name, pos
+        return best_name
+
+    matched: list[tuple[str, str | None]] = []
+    last_speaker: str | None = None
+    previous_end = 0
+    for quote in quotes:
+        speaker = speaker_in(body[previous_end:quote.start()]) or last_speaker
+        previous_end = quote.end()
+        if speaker:
+            last_speaker = speaker
+        text = quote.group(1).strip()
+        if text:
+            matched.append((text, speaker))
+    if not matched:
+        return None
+    speakers = list(dict.fromkeys(speaker for _, speaker in matched if speaker))
+    if len(speakers) > 1:
+        raise ValueError(
+            f"镜头包含多个说话人的台词（{'、'.join(speakers)}），请拆分为单人台词镜头后再使用对口型配音"
+        )
+    if not speakers:
+        fallback = next((name for name in voices_by_name if name in body), None)
+        if fallback is None:
+            return None
+        speakers = [fallback]
+    dialogue_text = " ".join(text for text, _ in matched).strip()
     if not dialogue_text:
         return None
-    # Match speaker closest before the first quote (within 60 chars), falling back to full body.
-    first_start = quotes[0].start()
-    before_window = body[max(0, first_start - 60) : first_start]
-    best_voice = None
-    best_pos = -1
-    for voice in character_voices:
-        name = (voice.get("name") or "").strip()
-        if not name:
-            continue
-        pos = before_window.rfind(name)
-        if pos > best_pos:
-            best_pos = pos
-            best_voice = voice
-    if best_voice is None:
-        for voice in character_voices:
-            name = (voice.get("name") or "").strip()
-            if name and name in body:
-                best_voice = voice
-                break
-    if best_voice is None:
-        return None
-    return dialogue_text, best_voice
+    return dialogue_text, voices_by_name[speakers[0]]
 
 
 async def attach_character_voice_clone(sessions, project_id: str, video_input):

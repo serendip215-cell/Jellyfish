@@ -120,8 +120,8 @@ async def test_talk_uses_requested_duration_and_pads_short_audio(monkeypatch) ->
         ),
     )
     workflow = fake.prompts[0]
-    frames = frames_covering_seconds(6, fps=25)
-    assert frames == 153
+    frames = frames_covering_seconds(1.5, fps=25)
+    assert frames == 41
     assert find_node(workflow, "MultiTalkWav2VecEmbeds")["inputs"]["num_frames"] == frames
     assert find_node(workflow, "ImageResizeKJv2")["inputs"]["width"] == 720
     assert find_node(workflow, "ImageResizeKJv2")["inputs"]["height"] == 1280

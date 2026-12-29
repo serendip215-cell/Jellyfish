@@ -74,7 +74,7 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "clip": ["7", 0],
-      "text": "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景"
+      "text": "张嘴说话，嘴唇动，开口说话，对口型，色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景"
     }
   },
   "12": {
@@ -133,10 +133,23 @@
       "vae": ["8", 0]
     }
   },
+  "18": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "OmniSR_X2_DIV2K.safetensors"
+    }
+  },
+  "19": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": ["18", 0],
+      "image": ["15", 0]
+    }
+  },
   "16": {
     "class_type": "CreateVideo",
     "inputs": {
-      "images": ["15", 0],
+      "images": ["19", 0],
       "fps": 16
     }
   },

@@ -8,9 +8,9 @@
   "2": {
     "class_type": "WanVideoBlockSwap",
     "inputs": {
-      "blocks_to_swap": 10,
-      "offload_img_emb": false,
-      "offload_txt_emb": false,
+      "blocks_to_swap": 20,
+      "offload_img_emb": true,
+      "offload_txt_emb": true,
       "use_non_blocking": true,
       "vace_blocks_to_swap": 0,
       "prefetch_blocks": 1,
@@ -118,7 +118,7 @@
       "normalize_loudness": true,
       "num_frames": "{{FRAMES}}",
       "fps": 25,
-      "audio_scale": 1.0,
+      "audio_scale": 1.25,
       "audio_cfg_scale": 1.0,
       "multi_audio_type": "para"
     }
@@ -131,10 +131,10 @@
       "height": "{{HEIGHT}}",
       "frame_window_size": 81,
       "motion_frame": 9,
-      "force_offload": false,
+      "force_offload": true,
       "colormatch": "disabled",
       "start_image": ["12", 0],
-      "tiled_vae": false,
+      "tiled_vae": true,
       "clip_embeds": ["13", 0],
       "mode": "infinitetalk"
     }
@@ -146,7 +146,7 @@
       "image_embeds": ["16", 0],
       "text_embeds": ["14", 0],
       "multitalk_embeds": ["15", 0],
-      "steps": 6,
+      "steps": 8,
       "cfg": 1.0,
       "shift": 11.0,
       "seed": "{{SEED}}",
@@ -161,17 +161,30 @@
       "samples": ["17", 0]
     }
   },
+  "20": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "OmniSR_X2_DIV2K.safetensors"
+    }
+  },
+  "21": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": ["20", 0],
+      "image": ["18", 0]
+    }
+  },
   "19": {
     "class_type": "VHS_VideoCombine",
     "inputs": {
-      "images": ["18", 0],
+      "images": ["21", 0],
       "audio": ["11", 0],
       "frame_rate": 25,
       "loop_count": 0,
       "filename_prefix": "jellyfish_infinitetalk",
       "format": "video/h264-mp4",
       "pix_fmt": "yuv420p",
-      "crf": 19,
+      "crf": 17,
       "save_metadata": true,
       "trim_to_audio": false,
       "pingpong": false,

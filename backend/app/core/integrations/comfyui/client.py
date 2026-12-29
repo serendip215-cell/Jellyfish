@@ -221,7 +221,13 @@ async def _upload_url_or_b64(
     return remote_name, raw_bytes
 
 
-def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0) -> str:
+def _clean_comfyui_prompt(
+    raw_prompt: str,
+    *,
+    is_image: bool,
+    ref_count: int = 0,
+    is_silent_video: bool = False,
+) -> str:
     """Strip Jellyfish internal design/UUID metadata and format a clean visual prompt for ComfyUI."""
     text = (raw_prompt or "").strip()
     if not text:
@@ -238,8 +244,10 @@ def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0
         trimmed = re.split(r"[。；\s]*(?:随后|接着|然后|紧接着|结尾)[：:，,]?", text, maxsplit=1)[0].strip()
         if len(trimmed) >= 20:
             text = trimmed
-        # Strip quoted dialogue and video-only speech/camera jargon
+        # Strip quoted dialogue, duration tags, redundant first-frame references, and video-only jargon
         text = re.sub(r'[“"][^”"]*[”"]', "", text)
+        text = re.sub(r"(?:，\s*)?时长\s*\d+(?:\.\d+)?\s*秒[。，\s]*", "", text)
+        text = re.sub(r"以[^，。；]{0,20}为首帧(?:参考|静态剧照)[，。；：\s]*(?:(?:严格)?保持[^。；]{0,60}一致[，。；：\s]*)?", "", text)
         text = re.sub(r"[^，。；]*?(?:开口|冷声|台词|吐字|语气|语速|连续长镜头|全程不推不摇不切|不推不摇|缓缓推近|推近幅度|全程不越轴)[^，。；]*[，。；]?", "", text)
         text = re.sub(r"[，,]{2,}", "，", text).strip()
         if ref_count >= 2:
@@ -248,9 +256,39 @@ def _clean_comfyui_prompt(raw_prompt: str, *, is_image: bool, ref_count: int = 0
                 prefix = f"请综合融合所有参考图生成全新电影剧照（不要直接复制单张白底棚拍照）：{mapping}。将参考图中的人物自然放进参考场景环境中，保持五官、发型、服装与环境一致。"
             else:
                 prefix = "请综合融合所有参考图生成全新电影剧照（不要直接复制单张白底棚拍照），将参考图中的人物自然放进参考场景环境中，保持人物五官、发型、服装与环境一致。"
-            if "不要直接复制单张" not in text:
+            if "不要直接复制单张" not in text and not text.startswith("请综合融合参考图"):
                 text = f"{prefix}\n{text}"
+    elif is_silent_video:
+        # Strip off-screen audio / shouting / no-dialogue clauses so I2V never makes silent subjects open their mouths.
+        text = re.sub(r"[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$", "", text).strip()
+        text = re.sub(
+            r"[^，。；]*?(?:画外[^，。；]{0,12}(?:声|吼|喊|叫|喝|音)|怒吼声|喊声|叫声|喝声|尾音|回声|环境声|声响|无对白|无台词|没有台词|粗重喘息|喘息声|音效|配音)[^，。；]*[，。；]?",
+            "",
+            text,
+        )
+        text = re.sub(r"[，,]{2,}", "，", text)
+        text = re.sub(r"[。]{2,}", "。", text)
+        text = re.sub(r"^[，。；、\s]+", "", text).strip()
+        if text and "双唇紧抿" not in text:
+            sep = "" if text.endswith(("。", "！", "？")) else "。"
+            text = f"{text}{sep}人物双唇紧抿，沉默凝视。"
     return text.strip()
+
+
+async def _free_comfyui_vram(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+) -> None:
+    """Best-effort unload of previous ComfyUI models/cache before heavy video inference."""
+    try:
+        await client.post(
+            f"{base_url.rstrip('/')}/free",
+            json={"unload_models": True, "free_memory": True},
+            headers=headers,
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
 
 
 async def synthesize_qwen3_tts(
@@ -337,7 +375,12 @@ async def submit_comfyui_prompt(
     spec, template = resolve_workflow_spec(model_name)
     fps = int(spec.get("fps") or 16)
     ref_count = len((input_.images or [])[:4]) if is_image else 0
-    cleaned_prompt = _clean_comfyui_prompt(input_.prompt or "", is_image=is_image, ref_count=ref_count)
+    cleaned_prompt = _clean_comfyui_prompt(
+        input_.prompt or "",
+        is_image=is_image,
+        ref_count=ref_count,
+        is_silent_video=(not is_image and not is_talk),
+    )
 
     values: dict[str, Any] = {
         "{{PROMPT}}": cleaned_prompt,
@@ -394,14 +437,19 @@ async def submit_comfyui_prompt(
                     "comfyui/wan22-talk 对口型工作流需要台词配音或参考音频：请为角色上传音色并写入台词，"
                     "或改用 comfyui/wan22-i2v 生成无对白动作镜头"
                 )
-            frames = frames_covering_seconds(duration_sec, fps=fps)
-            target_audio_sec = frames / fps
+            max_frames = frames_covering_seconds(duration_sec, fps=fps)
+            max_audio_sec = max_frames / fps
             probed = probe_audio_duration_seconds(audio_bytes) if audio_bytes else None
-            if probed is not None and probed > target_audio_sec + 0.1:
+            if probed is not None and probed > max_audio_sec + 0.1:
                 raise ValueError(
-                    f"台词配音时长 {probed:.1f} 秒，超过镜头时长 {duration_sec:g} 秒（可用 {target_audio_sec:.1f} 秒），"
+                    f"台词配音时长 {probed:.1f} 秒，超过镜头时长 {duration_sec:g} 秒（可用 {max_audio_sec:.1f} 秒），"
                     "请拆短台词或加长镜头"
                 )
+            # Tighten shot duration to actual speech + 0.4s breathing room (capped at requested duration)
+            # to avoid awkward silent freezing after dialogue ends.
+            effective_sec = min(duration_sec, max(1.5, probed + 0.4)) if probed is not None else duration_sec
+            frames = frames_covering_seconds(effective_sec, fps=fps)
+            target_audio_sec = frames / fps
             if audio_bytes is not None:
                 padded = pad_wav_with_silence(audio_bytes, target_audio_sec)
                 if padded is not None and padded != audio_bytes:
@@ -414,6 +462,8 @@ async def submit_comfyui_prompt(
         else:
             values["{{SECONDS}}"] = round(duration_sec, 2)
             values["{{FRAMES}}"] = seconds_to_wan_frames(duration_sec, fps=fps)
+        # Unload any prior Qwen-Edit / Qwen3-TTS weights from GPU VRAM before Wan2.2 / InfiniteTalk.
+        await _free_comfyui_vram(client, base_url, headers)
 
     workflow = _substitute(copy.deepcopy(template), values)
     # Remove unused optional LoadImage / LoadAudio nodes whose file placeholder stayed empty

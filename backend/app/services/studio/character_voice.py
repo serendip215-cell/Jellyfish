@@ -163,13 +163,23 @@ def extract_shot_dialogue_and_speaker(  # pylint: disable=too-many-return-statem
     last_speaker: str | None = None
     previous_end = 0
     for quote in quotes:
-        speaker = speaker_in(body[previous_end:quote.start()]) or last_speaker
+        raw_segment = body[previous_end:quote.start()]
+        before_short = body[max(0, quote.start() - 12):quote.start()]
+        speaker = speaker_in(raw_segment) or last_speaker
         previous_end = quote.end()
         if speaker:
             last_speaker = speaker
         text = quote.group(1).strip()
-        if text:
-            matched.append((text, speaker))
+        if not text:
+            continue
+        # Skip directorial notes that re-quote a phrase already contained in an earlier line
+        # (e.g. 到句尾“丢人现眼”收成最后通牒).
+        norm = re.sub(r"[，。！？、；：…,.!?;:\s]+", "", text)
+        if matched and norm and any(norm in re.sub(r"[，。！？、；：…,.!?;:\s]+", "", prev) for prev, _ in matched):
+            continue
+        if matched and re.search(r"(?:句尾|句中|说到|落到|落在|停在|强调|重读|咬住)\s*$", before_short):
+            continue
+        matched.append((text, speaker))
     if not matched:
         return None
     speakers = list(dict.fromkeys(speaker for _, speaker in matched if speaker))

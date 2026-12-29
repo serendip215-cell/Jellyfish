@@ -1,6 +1,7 @@
 import { useUiText } from '../../../uiText'
 import { persistSceneChange } from './sceneCanvasPersistence'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Alert, Button, Drawer, Space, Spin } from 'antd'
 import { StudioDirectingService as Directing, type SceneCanvasSummary, type StoryboardTaskRead } from '../../../services/generated'
 import { useGenerationCanvasEditor } from '../generationCanvas/useGenerationCanvasEditor'
@@ -15,10 +16,11 @@ import { storyboardTaskStage } from './storyboardTaskStage'
 import { StoryboardBasisPreview } from './StoryboardBasisPreview'
 
 /** 管理页处理候选；共同编辑器保留保存、修订、应用回执与撤销校验。 */
-export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, candidateId, quickEntry = false, interactiveEntry }: {
+export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, canvas, historical, onClose, onChange, onSubmissionChange, onEnter, onReviewSource, onRegenerate, candidateId, quickEntry = false, interactiveEntry }: {
   candidateId?: string
   quickEntry?: boolean
   interactiveEntry?: boolean
+  onRegenerate?: () => void
   projectId: string; chapterId: string; sequenceId: string; canvas: SceneCanvasSummary; historical: boolean
   onClose: () => void; onChange: (acceptedTaskId?: string) => void; onEnter: () => void; onReviewSource: () => void
   onSubmissionChange: (submitting: boolean) => void
@@ -50,6 +52,10 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
   const editor = useGenerationCanvasEditor(projectId, task && (!interactive || canReviewRisks) ? canvas.id : null, false, persistSceneChange)
   const applied = task?.status === 'succeeded' && canvas.applied_storyboard_task_id === task.task_id
   const active = task?.status === 'queued' || task?.status === 'running'
+  const reviewShots = task?.candidate?.document.storyboard?.shots ?? []
+  const shotNumber = (shotId: string) => reviewShots.findIndex(shot => shot.shot_id === shotId) + 1 || undefined
+  const reviewIncomplete = !!task && task.status === 'succeeded' && !active && !applied &&
+    (task.review_state === 'incomplete' || !!task.production_conflicts?.length)
   useEffect(() => {
     if (!taskId || !active) return
     const timer = window.setInterval(() => {
@@ -89,6 +95,23 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
       <h3>{canvas.name}</h3>
       {interactive ? <>
         {error && <Alert showIcon type="error" message={error} action={<Button onClick={() => setRefresh(value => value + 1)}>{uiText("重试读取任务")}</Button>} />}
+        {reviewIncomplete && <>
+          <Alert type="warning" showIcon message={uiText("分镜审查未完成，草案已保留")}
+            description={uiText("当前分镜仍有未处理的制作冲突，尚未写入画布。请核对下方问题后重新生成分镜。")} />
+          {!!task.production_conflicts?.length && <section aria-label={uiText("待处理的制作冲突")}>
+            <h4>{uiText("待处理的制作冲突（{{count}}）", { count: task.production_conflicts.length })}</h4>
+            <ul>{task.production_conflicts.map(conflict => {
+              const number = shotNumber(conflict.shot_id)
+              return <li key={conflict.shot_id}>
+                <strong>{number ? uiText('镜头 {{index}}', { index: number }) : conflict.shot_id}</strong>
+                {typeof conflict.estimated_seconds === 'number' && <span> · {uiText('预计 {{seconds}} 秒', { seconds: conflict.estimated_seconds })}</span>}
+                <p>{conflict.requirements}</p>
+              </li>
+            })}</ul>
+          </section>}
+          {onRegenerate && actionHost && createPortal(
+            <Button type="primary" onClick={onRegenerate}>{uiText("重新生成分镜")}</Button>, actionHost)}
+        </>}
         {taskId ? <StoryboardConversation key={taskId} taskId={taskId} active={!task || active}
           progress={task?.status === 'queued' ? uiText('分镜排队中') : storyboardTaskStage(task?.stage ?? displayedTask?.stage)}
           progressPercent={task?.progress ?? displayedTask?.progress}
@@ -107,8 +130,10 @@ export function WorkbenchStoryboardReview({ projectId, chapterId, sequenceId, ca
           <details><summary>{uiText('查看保留的分镜草案')}</summary>
             <ul>{task.candidate.document.storyboard?.shots.map((shot, index) => {
               const card = task.candidate?.document.cards?.find(item => item.id === shot.card_id)
-              return <li key={shot.shot_id}>{uiText('镜头 {{index}}', { index: index + 1 })} ·
-                {card && 'visible_result' in card && card.visible_result?.text}</li>
+              return <li key={shot.shot_id}>{uiText('镜头 {{index}}', { index: index + 1 })}
+                {typeof shot.estimated_seconds === 'number' && <> · {uiText('预计 {{seconds}} 秒', { seconds: shot.estimated_seconds })}</>} ·
+                {card && 'visible_result' in card && card.visible_result?.text}
+                {!!shot.segments?.length && <> · {shot.segments.map(segment => `${segment.seconds ?? '?'} 秒`).join(' + ')}</>}</li>
             })}</ul>
           </details>}
         {canReviewRisks && task && !applied && <SceneStoryboardReview key={task.task_id} inline risksOnly actionHost={actionHost}

@@ -869,6 +869,8 @@
   "停止生成请求失败，已保留当前会话。请重试或继续等待。": "Could not stop generation. Your session is still open. Try again or wait for it to finish.",
   "停止生成请求失败，请重试。": "Could not stop generation. Try again.",
   "停止请求未得到确认": "The stop request was not confirmed",
+  "停止并删除": "Stop and delete",
+  "正在停止并删除": "Stopping and deleting",
   "停留": "Linger",
   "停顿": "Pause",
   "允许发挥": "Allow variation",
@@ -1937,6 +1939,7 @@
   "已解决 {{length}} 项 · ": "{{length}} resolved · ",
   "已设为默认": "Set as default",
   "已请求停止，等待本轮结束。": "Stop requested. Waiting for this run to finish.",
+  "已请求停止生成，但任务尚未结束；请稍候重试删除": "Generation stop requested, but tasks have not finished. Try deleting again shortly.",
   "已请求取消一致性检查": "Cancellation requested for the consistency check",
   "已请求取消原文异常修复建议": "Cancellation requested for source corrections",
   "已请求取消智能精简": "Cancellation requested for condensation",
@@ -2100,6 +2103,7 @@
   "当前资源主图": "Current asset main image",
   "当前输出缺失": "Output missing",
   "当前输出缺失，不能建立连接": "Output missing. Cannot connect.",
+  "可先停止当前生成，再删除画布。": "Stop the current generation before deleting this canvas.",
   "当前还不能停止生成": "Generation cannot be stopped yet",
   "当前选段": "Current selection",
   "当前采用任务": "Current adopted task",
@@ -4774,5 +4778,10 @@
   "采用为参考图": "Use as reference image",
   "采用为文本依据": "Use as text basis",
   "文本依据": "Text basis",
-  "顺序 {{value1}}": "Position {{value1}}"
+  "顺序 {{value1}}": "Position {{value1}}",
+  "待处理的制作冲突": "Pending production conflicts",
+  "待处理的制作冲突（{{count}}）": "Pending production conflicts ({{count}})",
+  "预计 {{seconds}} 秒": "Estimated {{seconds}} s",
+  "重新生成分镜": "Regenerate storyboard",
+  "当前分镜仍有未处理的制作冲突，尚未写入画布。请核对下方问题后重新生成分镜。": "This storyboard still has unresolved production conflicts and has not been written to the canvas. Review the issues below and regenerate the storyboard."
 }

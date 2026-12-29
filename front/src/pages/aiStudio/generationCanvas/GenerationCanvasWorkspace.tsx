@@ -350,7 +350,7 @@ export function GenerationCanvasWorkspace({
             return saved
           },
         }))}
-        runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
+        runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking, cancelling: runtime.cancelling, cancel: runtime.cancel,
           disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider>
       {canvasId && current.id === canvasId &&
         <CanvasAssistant key={scope} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}

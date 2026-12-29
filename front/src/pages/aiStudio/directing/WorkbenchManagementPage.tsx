@@ -1,5 +1,5 @@
 import { uiText, useUiText } from '../../../uiText'
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { ArrowLeftOutlined, ClockCircleOutlined, ExclamationCircleOutlined, MenuOutlined, ScissorOutlined, AppstoreOutlined, LayoutOutlined, DownOutlined } from '@ant-design/icons'
 import { Alert, message, Button, Drawer, Empty, Grid, Input, Dropdown, Spin, Tooltip } from 'antd'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -24,6 +24,15 @@ const steps: { id: WorkbenchManagementStep; label: string }[] = [
   { id: 'objects', label: '对象参考' },
   { id: 'storyboard', label: '分镜画布' },
 ]
+
+function sceneTabWidth(scene: WorkbenchSceneSummary) {
+  const label = `${scene.position + 1}. ${scene.title}`
+  let width = 28
+  for (const char of label) {
+    width += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(char) ? 13.5 : 7.5
+  }
+  return width
+}
 
 function sceneNotices(scene: WorkbenchSceneSummary): string[] {
   const notices = []
@@ -95,7 +104,7 @@ function ChapterManagement({ projectId, chapterId }: { projectId: string; chapte
   const navigationToggle = useRef<HTMLButtonElement>(null)
   const [filterHost, setFilterHost] = useState<HTMLDivElement | null>(null)
   const picker = useRef<HTMLDivElement>(null)
-  const [sceneSlots, setSceneSlots] = useState(1)
+  const [scenePickerWidth, setScenePickerWidth] = useState(0)
   const sceneToggle = useRef<HTMLButtonElement>(null)
   const divisionButton = useRef<HTMLButtonElement>(null)
   const regionHeading = useRef<HTMLHeadingElement>(null)
@@ -110,7 +119,7 @@ function ChapterManagement({ projectId, chapterId }: { projectId: string; chapte
   const explicitId = params.get('sequence')
   const explicitStep = managementStep(params.get('step'))
   const remembered = readChapterBrowse(projectId, chapterId)
-  const current = overview?.sequences ?? []
+  const current = useMemo(() => overview?.sequences ?? [], [overview])
   const history = overview?.historical_sequences ?? []
   const scenes = [...current, ...history]
   const rememberedScene = current.find(scene => scene.id === remembered.managementSequence)
@@ -120,14 +129,26 @@ function ChapterManagement({ projectId, chapterId }: { projectId: string; chapte
   useLayoutEffect(() => {
     const element = picker.current
     if (!element) return
-    const observer = new ResizeObserver(([entry]) => setSceneSlots(Math.max(0, Math.min(3, Math.floor((entry.contentRect.width - 120) / 168)))))
+    const update = (width: number) => setScenePickerWidth(Math.max(0, width))
+    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width))
     observer.observe(element)
+    update(element.getBoundingClientRect().width - 4)
     return () => observer.disconnect()
   }, [hasOverview, division])
   const selected = explicitId ? scenes.find(scene => scene.id === explicitId) : !retired ? rememberedScene ?? current[0] : undefined
   const historical = history.some(scene => scene.id === selected?.id)
-  const sceneStart = Math.max(0, Math.min(current.length - sceneSlots, current.findIndex(scene => scene.id === selected?.id) - Math.floor(sceneSlots / 2)))
-  const visibleScenes = current.slice(sceneStart, sceneStart + sceneSlots)
+  const visibleScenes = useMemo(() => {
+    if (!current.length) return []
+    const selectedIndex = Math.max(0, current.findIndex(scene => scene.id === selected?.id))
+    const available = Math.max(0, scenePickerWidth - 128)
+    for (let slots = Math.min(3, current.length); slots >= 1; slots--) {
+      const start = Math.max(0, Math.min(current.length - slots, selectedIndex - Math.floor(slots / 2)))
+      const width = current.slice(start, start + slots)
+        .reduce((total, scene, index) => total + sceneTabWidth(scene) + (index ? 8 : 0), 0)
+      if (width <= available || slots === 1) return current.slice(start, start + slots)
+    }
+    return current.slice(selectedIndex, selectedIndex + 1)
+  }, [current, selected?.id, scenePickerWidth])
   const invalidScene = !!overview && !!explicitId && !selected
   const rememberedStep = remembered.managementStep
   const initialStep = (scene?: WorkbenchSceneSummary): ProductionStep =>
@@ -317,7 +338,7 @@ function ChapterManagement({ projectId, chapterId }: { projectId: string; chapte
                   buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus()
                 }
               }}>{list}</div>}>
-              <Button ref={sceneToggle} type="text" aria-expanded={drawerOpen} title={selected?.title}>{compact || sceneSlots === 0 || historical ? `${historical ? '历史场次：' : ''}${selected ? `${selected.position + 1}. ${selected.title}` : '选择场次'}` : uiText("全部场次")}<DownOutlined aria-hidden /></Button>
+              <Button ref={sceneToggle} type="text" aria-expanded={drawerOpen} title={selected?.title}>{compact || !visibleScenes.length || historical ? `${historical ? '历史场次：' : ''}${selected ? `${selected.position + 1}. ${selected.title}` : '选择场次'}` : uiText("全部场次")}<DownOutlined aria-hidden /></Button>
             </Dropdown>}
           </div>
         </PageToolbar>

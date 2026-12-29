@@ -33,10 +33,11 @@ function savedIntent(key: string): Intent | undefined {
 }
 
 /** 固定请求身份后提交；离开配置不取消后台任务。 */
-export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, editable, actionHost, onAccepted, onReviewSource }: {
+export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, editable, actionHost, onAccepted, onReviewSource, startSignal = 0 }: {
   projectId: string; chapterId: string; sequenceId: string; editable: boolean
   actionHost: HTMLDivElement | null; onAccepted: (canvasId: string, taskId?: string) => void
   onReviewSource: () => void
+  startSignal?: number
 }) {
   const uiText = useUiText()
   const scope = { projectId, chapterId, sequenceId }
@@ -102,6 +103,12 @@ export function WorkbenchCanvasCreation({ projectId, chapterId, sequenceId, edit
     setDefaultModel(undefined); setUseSaved(false); setDraft({ kind, defaultName: name, name })
     setError('')
   }
+  const handledSignal = useRef(startSignal)
+  useEffect(() => {
+    if (handledSignal.current === startSignal) return
+    handledSignal.current = startSignal
+    if (editable) start('storyboard')
+  }, [startSignal, editable])
   const submit = async (intent: Intent) => {
     if (sending.current) return
     const clear = () => {

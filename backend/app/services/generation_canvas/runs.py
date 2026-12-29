@@ -49,6 +49,10 @@ class CanvasRuns(Protocol):
         """显式请求取消指定运行或节点。"""
         ...
 
+    async def stop(self, canvas_id: str) -> CanvasSnapshot:
+        """请求停止画布全部活动生产并返回真实运行状态。"""
+        ...
+
     async def card_outputs(self, canvas_id: str, card_id: str) -> CanvasCardOutputs:
         """查询当前成果及直接候选。"""
         ...
@@ -158,6 +162,9 @@ class _ScopedCanvasRuns:
 
     async def cancel(self, canvas_id: str, run_id: str, node_id: str | None = None) -> CanvasRunRead:
         return await self.runtime.cancel(canvas_id, run_id, node_id)
+
+    async def stop(self, canvas_id: str) -> CanvasSnapshot:
+        return await self.runtime.stop(canvas_id)
 
     async def card_outputs(self, canvas_id: str, card_id: str) -> CanvasCardOutputs:
         return await self.store.card_outputs(canvas_id, card_id)

@@ -99,10 +99,14 @@ try {
   await page.goto(management)
   await managedDelete('活动分镜更多操作')
   await confirm()
-  await page.getByText('画布仍有活动分镜任务，任务结束后可删除').waitFor()
+  await dialog.getByText('画布仍有活动分镜任务，任务结束后可删除').waitFor()
+  await dialog.getByRole('button', { name: '停止并删除' }).waitFor()
+  await dialog.getByRole('button', { name: '取消' }).click()
   await managedDelete('活动模型更多操作')
   await confirm()
-  await page.getByText('画布仍有活动运行，任务结束后可删除').waitFor()
+  await dialog.getByText('画布仍有活动运行，任务结束后可删除').waitFor()
+  await dialog.getByRole('button', { name: '停止并删除' }).waitFor()
+  await dialog.getByRole('button', { name: '取消' }).click()
 
   const sceneCanvasPage = id => `${origin}/projects/${project}/chapters/${chapter}/sequences/${scene.id}/canvas-workbench?canvas=${id}`
   await page.goto(sceneCanvasPage(running.id))

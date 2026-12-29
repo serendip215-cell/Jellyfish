@@ -221,6 +221,35 @@ class CanvasRuntime:
             await self.db.refresh(node)
         return _run_read(run, nodes)
 
+    async def stop(self, canvas_id: str) -> CanvasSnapshot:
+        """请求停止画布上全部活动生产：生成节点、检查、媒体处理与分镜提取。"""
+        canvas = await CanvasStore(self.db, self.project_id).get(canvas_id)
+        from sqlalchemy import and_, or_
+        from app.models.generation_canvas import CanvasCheckReport
+        from app.models.task import Task
+        from app.core.contracts.task import TERMINAL_TASK_STATUSES
+        from app.services.directing.storyboard_assembly import STORYBOARD_KIND
+        from app.services.directing.existing_storyboard_check import STORYBOARD_CHECK_KIND
+        from app.services.generation_canvas.checks import CHECK_REPORT_TARGET
+        active_nodes = select(CanvasRunNode.task_id).where(
+            CanvasRunNode.canvas_id == canvas_id, CanvasRunNode.status.in_(('waiting', 'queued', 'running')),
+        )
+        check_reports = select(CanvasCheckReport.id).where(CanvasCheckReport.canvas_id == canvas_id)
+        conditions = [
+            Task.id.in_(active_nodes),
+            and_(Task.target_type == CHECK_REPORT_TARGET, Task.target_id.in_(check_reports)),
+            and_(Task.target_type == 'canvas_processor', Task.input_snapshot['canvas_id'].as_string() == canvas_id),
+            and_(Task.target_type == 'directing_sequence', Task.kind.in_((STORYBOARD_KIND, STORYBOARD_CHECK_KIND)),
+                 Task.input_snapshot['canvas_id'].as_string() == canvas_id),
+        ]
+        query = select(Task.id).where(Task.status.not_in(TERMINAL_TASK_STATUSES), or_(*conditions)).order_by(Task.id)
+        if canvas.project_id:
+            query = query.where(Task.project_id == canvas.project_id)
+        service = TaskService(self.db)
+        for task_id in list(await self.db.scalars(query)):
+            await service.request_cancel(task_id, reason='画布停止生成')
+        return await self.snapshot(canvas_id)
+
     async def snapshot(self, canvas_id: str) -> CanvasSnapshot:
         """先锁事件头再读事实，调用方必须立即提交，不把事务留给 SSE 生命周期。"""
         head = await event_head(self.db, canvas_id)

@@ -297,7 +297,9 @@ async def test_success_current_output_receipt_replay_and_failure_keep_prior_publ
     accepted, preview = await accept(runtime)
     request = {'request_id': 'run', 'preview_token': preview['preview_token']}
     busy = await runtime.client.post(runtime.url + '/runs', json={**request, 'request_id': 'overlap'})
-    assert busy.status_code == 409 and busy.json()['detail']['code'] == 'RUN_SCOPE_BUSY'
+    assert busy.status_code == 409
+    body = busy.json()
+    assert (body.get('data') or body.get('detail') or {}).get('code') == 'RUN_SCOPE_BUSY'
     assert busy.json()['detail']['blocks'] == ['run']
     class GoodModel:
         def __init__(self, **params):
@@ -563,6 +565,40 @@ async def test_mysql_activity_guard_sees_run_committed_after_earlier_read(runtim
     assert error.value.status_code == 409
     await deleting.rollback()
     await deleting.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['mysql', 'app-handler'], indirect=True)
+async def test_canvas_stop_cancels_active_generation_and_releases_delete(runtime):
+    from app.services.task_service import TaskService
+    accepted, _ = await accept(runtime)
+    task_id = accepted['task_ids'][0]
+    async with runtime.sessions.begin() as db:
+        await TaskService(db).claim(task_id, worker_id='stop-test')
+    stopped = await runtime.client.post(runtime.url + '/stop')
+    assert stopped.status_code == 200, stopped.text
+    node = stopped.json()['data']['runs'][0]['nodes'][0]
+    assert node['status'] == 'running' and node['stage'] == 'cancelling'
+    busy = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **{'expected_revision': 1}})
+    assert busy.status_code == 409
+    body = busy.json()
+    assert (body.get('data') or body.get('detail') or {}).get('code') == 'RUN_SCOPE_BUSY'
+    async with runtime.sessions.begin() as db:
+        await TaskService(db).finish(task_id, result={'text': 'late result'})
+    deleted = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **{'expected_revision': 1}})
+    assert deleted.status_code == 200, deleted.text
+    assert (await runtime.client.get(runtime.url)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_canvas_stop_immediately_finishes_queued_generation(runtime):
+    accepted, _ = await accept(runtime)
+    stopped = await runtime.client.post(runtime.url + '/stop')
+    assert stopped.status_code == 200, stopped.text
+    node = stopped.json()['data']['runs'][0]['nodes'][0]
+    assert node['status'] == 'cancelled'
+    deleted = await runtime.client.delete(runtime.url, params={**canvas_params(runtime.url), **{'expected_revision': 1}})
+    assert deleted.status_code == 200, deleted.text
 
 
 @pytest.mark.asyncio

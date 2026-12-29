@@ -192,7 +192,8 @@ class StoryboardProductionPlanner:
             proposed = invoke_storyboard_json(harness, inputs, StoryboardOrganization,
                 f'{guidance}\n在给定可执行选项内组织制作分段。每段选定 mode、resolution、ratio、seconds。'
                 '保留总时长和原文全覆盖；有固定出现项则逐项保留 id 和摘录，没有时按确有证据的自然动作接点分段。'
-                '每对相邻片段写出前段 end_state、后段同一 start_state 及有原文依据的 cut_reason。'
+                '每对相邻片段：前段写出 end_state，后段写出同一 start_state，并把有原文依据的 cut_reason 写在后段。'
+                '第一段的 cut_reason 不参与校验，可留空；后段的 cut_reason 必填。'
                 '两边的状态逐字段使用同一描述。sound 只写跨接点仍持续的声音，已结束或将在下一段发生的音效写在各段动作中。'
                 'explicit_cut_points 给出原文中的切分字符位置与绝对秒数，使用这些接点时保持实际秒数。'
                 '其他有依据的自然接点与已知接点的文本顺序和时序须一致。'
@@ -240,7 +241,8 @@ class StoryboardProductionPlanner:
                 '保持每段原文摘录、身份、顺序、时长、画幅、分辨率和模式。'
                 '逐对核对前段 end_state 和后段 start_state；用原文决定同一接点状态，并在两处逐字段写相同描述。'
                 '后段开头发生的动作和声音属于该段，已结束或尚未发生的声音不写入接点状态。'
-                'cut_reason 说明接点对应的实际原文动作。不得拆分故事镜头、改写原文或增补剧情。仅返回 JSON。',
+                'cut_reason 必须写在后段（第一段可留空），说明接点对应的实际原文动作。'
+                '不得拆分故事镜头、改写原文或增补剧情。仅返回 JSON。',
                 '制作片段接点修正无效')
         except DirectingOutputError:
             return shot

@@ -38,19 +38,19 @@ function IndependentCanvasEditor({ canvasId }: { canvasId?: string }) {
     back={{ label: uiText("返回画布列表"), onClick: () => navigate(listLocation) }} hostError={error}
     targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}
     onCloseRunHistory={() => setSearch(withoutRunTarget, { replace: true, state: window.history.state?.usr ?? state })}
-    renderCanvasManagement={({ current, document, running, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu, records) => <>
+    renderCanvasManagement={({ current, document, editable, saving, settingsBlocked, settingsPending, settingsDraft, clearSettingsDraft, settingsError, saveSettings, requestLeave, canEdit }, focusMenu, records) => <>
       <Button variant="quiet" icon={<SettingOutlined />} data-menu-close disabled={!document || !editable || saving || settingsBlocked || settingsPending}
         onClick={() => setSettingsOpen(true)}>{uiText("设置")}</Button>
       {records}
       <Button variant="danger" icon={<DeleteOutlined />} data-menu-close
-        disabled={!current || current.revision < 0 || running || !editable || saving || settingsBlocked || settingsPending} onClick={() => {
+        disabled={!current || current.revision < 0 || !editable || saving || settingsBlocked || settingsPending} onClick={() => {
           void requestLeave().then(allowed => { if (allowed && canEdit()) setDeleting(true) })
         }}>{uiText("删除画布")}</Button>
       {(settingsOpen || settingsDraft) && document && <CanvasSettingsDialog key={canvasId} document={document} recoveredDraft={settingsDraft}
         blocked={settingsBlocked} pending={settingsPending} disabled={!editable} editorError={settingsError}
         onSave={saveSettings} onClose={() => { setSettingsOpen(false); clearSettingsDraft(); requestAnimationFrame(focusMenu) }} />}
       {deleting && canvasId && <CanvasDeletionDialog projectId="" canvasId={canvasId} workbench
-        canDelete={async () => !running && canEdit() && await requestLeave() && canEdit()}
+        canDelete={async () => canEdit() && await requestLeave() && canEdit()}
         onClose={() => { setDeleting(false); requestAnimationFrame(focusMenu) }} onFailure={setError} onDeleted={() => navigate(listLocation, { replace: true })} />}
     </>} />
 }

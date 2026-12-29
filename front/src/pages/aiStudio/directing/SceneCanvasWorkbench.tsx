@@ -82,7 +82,7 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
       back={{ label: uiText("返回工作台管理"), onClick: () => management() }}
       renderModelCardMenu={context => <StoryboardVisualContinuity {...context} />}
       modelCardSources={visualContinuitySources}
-      renderModelCardAction={({ card, document, runs, runStatus, disabled, checking, precheck }) => {
+      renderModelCardAction={({ card, document, runs, runStatus, disabled, checking, cancelling, precheck, cancel }) => {
         if (card.type !== 'model.video') return null
         const shot = document.storyboard?.shots.find(item => item.model_card_ids.includes(card.id))
         if (!shot) return null
@@ -93,14 +93,17 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
         const adopted = activeVisualContinuity(document, card.id)
         const updated = adopted && newContinuityResult(continuityResults(document, card.id, runs), adopted.origin, runs)
         const tail = plannedTailStatus(document, card.id, runs)
+        const active = runStatus === 'waiting' || runStatus === 'queued' || runStatus === 'running'
         return <><span title={label}>{label}</span>
           {tail && <span>{tail.label}</span>}
           {updated ? <span role="status" title={uiText("来源镜头有新结果。当前仍使用原选帧。")}>{uiText("来源镜头有新结果")}</span>
             : !tail && (adopted ? <span>{uiText("已采用前镜画面")}</span> : laterShot &&
               <span title={uiText("未采用前镜画面，直接生成可能出现画面不连续")}>{uiText("未采用前镜画面")}</span>)}
-          <Button size="small" variant="primary" disabled={disabled} loading={checking} onClick={event => precheck(event.currentTarget)}>
+          {active ? <Button size="small" variant="danger" loading={cancelling} disabled={!cancel || cancelling} onClick={() => cancel?.()}>
+            {cancelling ? uiText("取消中") : uiText("停止生成")}
+          </Button> : <Button size="small" variant="primary" disabled={disabled} loading={checking} onClick={event => precheck(event.currentTarget)}>
             {videoActionLabels[runStatus ?? ''] || uiText("生成视频")}
-          </Button></>
+          </Button>}</>
       }}
       renderSceneActions={({ current, document, editable, requestLeave, saving, prepareReview, applyReview, reloadReview }) => {
         if (!current || !document?.fixed_source) return null

@@ -6,7 +6,7 @@ import { ArrowRightOutlined, MoreOutlined, PictureOutlined } from '@ant-design/i
 import { Alert, Button, Card, Descriptions, Dropdown, Empty, Input, Modal, Space, Spin, Tag, message } from 'antd'
 import type { InputRef } from 'antd'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ApiError, StudioDirectingService, type SceneCanvasSummary, type StoryboardTaskRead, type StoryboardTaskSummary } from '../../../services/generated'
+import { ApiError, StudioDirectingService, StudioGenerationCanvasesService as Canvases, type SceneCanvasSummary, type StoryboardTaskRead, type StoryboardTaskSummary } from '../../../services/generated'
 import { readChapterBrowse, sceneCanvasLocation, workbenchManagementLocation } from './chapterNavigation'
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { SceneCanvasDeletion } from './SceneCanvasDeletion'
@@ -27,6 +27,10 @@ type Scope = { projectId: string; chapterId: string; sequenceId: string }
 
 function activeTask(task?: StoryboardTaskSummary | null) {
   return task?.status === 'queued' || task?.status === 'running'
+}
+
+function reviewNeedsAttention(task: StoryboardTaskSummary) {
+  return task.review_state === 'incomplete' || task.review_state === 'conflict' || task.review_state === 'warning'
 }
 
 function taskLabel(task: StoryboardTaskSummary) {
@@ -76,6 +80,8 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
   const restoredScroll = useRef(false)
   useEffect(() => { saveManagementBrowse(browseKey, { query }) }, [browseKey, query])
   const [candidateSelection, setCandidateSelection] = useState<{ id: string; quickEntry?: boolean; interactive?: boolean }>()
+  const [creationSignal, setCreationSignal] = useState(0)
+  const [stopping, setStopping] = useState<Set<string>>(new Set())
   const [reviewCanvas, setReviewCanvas] = useState<string>()
   const [acceptedReviewTask, setAcceptedReviewTask] = useState<string>()
   const [submittingReviewTask, setSubmittingReviewTask] = useState<StoryboardTaskSummary>()
@@ -159,7 +165,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
         const task = canvas.latest_storyboard
         if (task && !activeTask(task) && previous.has(task.task_id)) {
           const label = canvas.candidate_storyboard_task_id === task.task_id
-            ? canvas.storyboard_review_required ? uiText("分镜需要核对") : uiText("分镜已就绪")
+            ? reviewNeedsAttention(task) ? taskLabel(task) : canvas.storyboard_review_required ? uiText("分镜需要核对") : uiText("分镜已就绪")
             : taskLabel(task)
           void notices.info(`${canvas.name}：${label}`)
         }
@@ -247,6 +253,29 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
     setMenuOpen(undefined)
     requestAnimationFrame(action)
   }
+  const stopCanvas = async (canvasId: string) => {
+    setStopping(previous => new Set(previous).add(canvasId))
+    try {
+      await Canvases.canvasStop({ canvasId, projectId })
+      setRevision(value => value + 1)
+      onChange()
+    } catch (cause) {
+      setStopping(previous => {
+        const next = new Set(previous)
+        next.delete(canvasId)
+        return next
+      })
+      void notices.error(apiErrorMessage(cause))
+    }
+  }
+  useEffect(() => {
+    if (!stopping.size) return
+    const remaining = new Set([...stopping].filter(canvasId => {
+      const task = canvases?.find(canvas => canvas.id === canvasId)?.latest_storyboard
+      return !!task && activeTask(task)
+    }))
+    if (remaining.size !== stopping.size) setStopping(remaining)
+  }, [canvases, stopping])
   const keyword = query.trim().toLocaleLowerCase()
   const matches = useMemo(() => canvases?.filter(canvas => canvas.name.toLocaleLowerCase().includes(keyword)), [canvases, keyword])
   const matchCount = matches?.length ?? 0
@@ -338,7 +367,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
   }
   return <section aria-labelledby="management-canvas-list-title" className="management-canvas-cards">
     {noticeContext}
-    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, actionHost, onReviewSource }} editable={canCreate} onAccepted={(id, taskId) => {
+    <WorkbenchCanvasCreation {...{ projectId, chapterId, sequenceId, actionHost, onReviewSource }} editable={canCreate} startSignal={creationSignal} onAccepted={(id, taskId) => {
       setCreated(id)
       if (taskId) {
         setCandidateSelection({ id: taskId, interactive: true })
@@ -389,6 +418,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
                   <h4>{canOpenStoryboardCanvas(canvas) ? <Button type="link" className="management-canvas-name" onClick={() => openCanvas(canvas.id)} title={canvas.name}>{canvas.name}<ArrowRightOutlined aria-hidden /></Button> : <span title={canvas.name}>{canvas.name}</span>}</h4>
                   <Dropdown trigger={['click']} open={menuOpen === canvas.id} onOpenChange={open => setMenuOpen(open ? canvas.id : undefined)} menu={{ items: [
                     { key: 'rename', label: uiText("更名"), onClick: () => menuAction(() => setRename({ id: canvas.id, name: canvas.name })) },
+                    ...(task && activeTask(task) ? [{ key: 'stop', label: stopping.has(canvas.id) ? uiText("取消中") : uiText("停止生成"), disabled: stopping.has(canvas.id), onClick: () => menuAction(() => void stopCanvas(canvas.id)) }] : []),
                     ...(task ? [{ key: 'detail', label: uiText("查看任务详情"), onClick: () => menuAction(() => { detailTrigger.current = menuButtons.current.get(canvas.id); setDetail(canvas.id) }) }] : []),
                     { key: 'delete', label: uiText("删除画布"), danger: true, onClick: () => menuAction(() => drafts.transition(() => {
                       setDeleteError('')
@@ -403,7 +433,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
                 </div>
                 <div className="management-canvas-status">
                   {adoptedId ? <Tag color="success">{uiText("当前已采用")}</Tag> : canOpenStoryboardCanvas(canvas) ? <Tag>{uiText("可打开")}</Tag> : <Tag>{candidateId ? uiText("待采用") : uiText("尚不可打开")}</Tag>}
-                  {failed || activeTask(task) ? taskStatus : candidateId ? <Tag color={canvas.storyboard_review_required ? 'warning' : 'success'}>{currentTaskIsCandidate && (task?.review_state === 'conflict' || task?.review_state === 'warning') ? taskLabel(task) : canvas.storyboard_review_required ? uiText("需要核对") : uiText("分镜已就绪")}</Tag>
+                  {failed || activeTask(task) ? taskStatus : candidateId ? <Tag color={canvas.storyboard_review_required ? 'warning' : 'success'}>{currentTaskIsCandidate && task && reviewNeedsAttention(task) ? taskLabel(task) : canvas.storyboard_review_required ? uiText("需要核对") : uiText("分镜已就绪")}</Tag>
                     : canvas.source_changed ? <Tag color="warning">{uiText("原文已变化")}</Tag> : task?.review_state === 'warning' ? <Tag color="warning">{taskLabel(task)}</Tag> : taskStatus}
                 </div>
                 {canvas.source_changed && (failed || activeTask(task) || candidateId) && <details className="management-canvas-other"><summary>{uiText("其他提示")}</summary><span>{uiText("原文已变化")}</span></details>}
@@ -425,6 +455,8 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
                     setCandidateSelection(undefined)
                     setReviewCanvas(canvas.id)
                   }}>{activeTask(task) ? uiText("查看提取进度") : failed ? uiText("处理提取问题") : uiText("查看任务结果")}</Button>}
+                  {task && activeTask(task) && <Button type="link" danger loading={stopping.has(canvas.id)}
+                    onClick={() => void stopCanvas(canvas.id)}>{stopping.has(canvas.id) ? uiText("取消中") : uiText("停止生成")}</Button>}
                 </div>
               </Card>
             </li>
@@ -450,6 +482,7 @@ export function WorkbenchCanvasCards({ projectId, chapterId, sequenceId, histori
       onSubmissionChange={submitting => {
         if (currentEntry.current === routeEntry) setSubmittingReviewTask(submitting ? activeReview.latest_storyboard ?? undefined : undefined)
       }}
+      onRegenerate={canCreate ? () => { closeReview(activeReview.id); setCreationSignal(value => value + 1) } : undefined}
       onEnter={() => openCanvas(activeReview.id)} onReviewSource={() => onReviewSource(activeReview.id)} />}
     {rename && <WorkbenchCanvasRename {...{ projectId, chapterId, sequenceId }} canvasId={rename.id}
       initialName={rename.name} onClose={closeRename} />}

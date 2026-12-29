@@ -14,7 +14,7 @@ from app.schemas.canvas_files import CanvasFileExportReady, CanvasFileExportRequ
 from app.schemas.canvas_assistant import CanvasAssistantApprovalSetting, CanvasAssistantModelSelection
 from app.schemas.canvas_assistant_draft import CanvasDraftSave, CanvasDraftSaved
 from app.schemas.common import PaginatedData, paginated_response, ApiResponse, created_response, empty_response, success_response
-from app.schemas.generation_canvas import CanvasRename, CanvasSummary, CanvasCreate, CanvasRead, CanvasSave, CanvasSaved, CanvasError, CanvasModelCapability, CanvasCompiledInput
+from app.schemas.generation_canvas import CanvasRename, CanvasSummary, CanvasCreate, CanvasRead, CanvasSave, CanvasSaved, CanvasError, CanvasModelCapability, CanvasCompiledInput, CanvasSnapshot
 from app.schemas.interaction import ConversationGenerationHeader
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 from app.services.generation_canvas.edits import canvas_edits, free_canvas_edits
@@ -370,6 +370,12 @@ async def canvas_events(canvas_id: str, cursor: int | None = None, project_id: s
 
 
 from app.schemas.generation_canvas import CanvasRunRead
+
+
+@router.post('/{canvas_id}/stop', response_model=ApiResponse[CanvasSnapshot], operation_id='canvas_stop')
+async def stop_canvas(canvas_id: str, project_id: str = '', db: AsyncSession = Depends(get_db, scope='function')):
+    """请求停止画布上全部活动生产；真实终态仍由 TaskService 裁决。"""
+    return success_response(await canvas_runs(db, project_id).stop(canvas_id))
 
 
 @router.post('/{canvas_id}/runs/{run_id}/cancel', response_model=ApiResponse[CanvasRunRead], operation_id='canvas_cancel_run')

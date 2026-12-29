@@ -6,6 +6,10 @@ import { ApiError, StudioGenerationCanvasesService as Canvases, type CanvasRead 
 import { apiErrorMessage } from '../../../services/apiErrorMessage'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 
+const stopBusyCodes = new Set(['RUN_SCOPE_BUSY', 'CANVAS_TASK_BUSY', 'STORYBOARD_BUSY'])
+const errorCode = (reason: unknown) => reason instanceof ApiError ? String(reason.body?.data?.code || '') : ''
+const wait = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds))
+
 /** 两个入口共同核对保存修订，提交未知时只核实原画布。 */
 export function CanvasDeletionDialog({ projectId, canvasId, workbench, checking, blockedReason, errorAction, canDelete, onClose, onDeleted, onFailure }: {
   projectId: string; canvasId: string; workbench?: boolean; checking?: boolean; blockedReason?: string
@@ -16,6 +20,8 @@ export function CanvasDeletionDialog({ projectId, canvasId, workbench, checking,
   const [busy, setBusy] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const [error, setError] = useState('')
+  const [stoppable, setStoppable] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const live = useRef(false)
   const callbacks = useRef({ onClose, onDeleted, onFailure })
   callbacks.current = { onClose, onDeleted, onFailure }
@@ -60,7 +66,10 @@ export function CanvasDeletionDialog({ projectId, canvasId, workbench, checking,
     } catch (reason) {
       if (!live.current) return
       if (!submitted) setError(apiErrorMessage(reason))
-      else if (reason instanceof ApiError && reason.status < 500) {
+      else if (reason instanceof ApiError && reason.status === 409 && stopBusyCodes.has(errorCode(reason))) {
+        setStoppable(true)
+        setError(apiErrorMessage(reason))
+      } else if (reason instanceof ApiError && reason.status < 500) {
         if (reason.status === 404) callbacks.current.onDeleted()
         else callbacks.current.onFailure(apiErrorMessage(reason))
         callbacks.current.onClose()
@@ -69,6 +78,57 @@ export function CanvasDeletionDialog({ projectId, canvasId, workbench, checking,
         setError(uiText("删除结果未确认，请核实画布状态后重试"))
       }
     } finally { if (live.current) setBusy(false) }
+  }
+
+  const stopAndDelete = async () => {
+    if (!basis || busy || !available || unknown) return
+    const revision = basis.revision
+    setBusy(true); setStopping(true); setError('')
+    try {
+      await Canvases.canvasStop({ projectId, canvasId })
+      if (!live.current) return
+      const deadline = Date.now() + 30000
+      while (Date.now() < deadline) {
+        if (!live.current) return
+        try {
+          await Canvases.canvasDelete({ projectId, canvasId, expectedRevision: revision })
+          if (!live.current) return
+          callbacks.current.onDeleted()
+          callbacks.current.onClose()
+          return
+        } catch (reason) {
+          if (!live.current) return
+          if (reason instanceof ApiError && reason.status === 409 && stopBusyCodes.has(errorCode(reason))) {
+            await wait(1000)
+            continue
+          }
+          if (reason instanceof ApiError && reason.status === 404) {
+            callbacks.current.onDeleted()
+            callbacks.current.onClose()
+            return
+          }
+          if (reason instanceof ApiError && reason.status < 500) {
+            if (stopBusyCodes.has(errorCode(reason))) {
+              setStoppable(true)
+              setError(apiErrorMessage(reason))
+            } else {
+              callbacks.current.onFailure(apiErrorMessage(reason))
+              callbacks.current.onClose()
+            }
+            return
+          }
+          setUnknown(true)
+          setError(uiText("删除结果未确认，请核实画布状态后重试"))
+          return
+        }
+      }
+      setStoppable(true)
+      setError(uiText("已请求停止生成，但任务尚未结束；请稍候重试删除"))
+    } catch (reason) {
+      if (live.current) setError(apiErrorMessage(reason))
+    } finally {
+      if (live.current) { setBusy(false); setStopping(false) }
+    }
   }
 
   const verify = async () => {
@@ -95,12 +155,16 @@ export function CanvasDeletionDialog({ projectId, canvasId, workbench, checking,
       ? <Button type="primary" loading={busy} onClick={() => void verify()}>{uiText("核实画布状态")}</Button>
       : <>
         <Button onClick={onClose} disabled={busy}>{uiText("取消")}</Button>
-        <Button danger type="primary" loading={busy} disabled={!basis || !available}
-          onClick={() => void confirm()}>{uiText("确认删除")}</Button>
+        {stoppable
+          ? <Button danger type="primary" loading={busy} disabled={!basis || !available}
+              onClick={() => void stopAndDelete()}>{stopping ? uiText("正在停止并删除") : uiText("停止并删除")}</Button>
+          : <Button danger type="primary" loading={busy} disabled={!basis || !available}
+              onClick={() => void confirm()}>{uiText("确认删除")}</Button>}
       </>}>
     {checking || (available && !basis) ? <Spin aria-label={uiText("正在核对画布状态")} /> : null}
     {blockedReason && <Alert type="warning" showIcon message={blockedReason} />}
     {basis && <p>{uiText("将删除「")}{basis.document.name}{uiText("」整张画布及其运行历史。删除后无法恢复，文件及其他使用关系会保留。")}</p>}
+    {stoppable && <p>{uiText("可先停止当前生成，再删除画布。")}</p>}
     {error && <Alert type="error" showIcon message={error} action={errorAction} />}
   </Dialog>
 }

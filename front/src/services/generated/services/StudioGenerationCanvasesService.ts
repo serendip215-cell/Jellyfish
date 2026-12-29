@@ -568,6 +568,33 @@ export class StudioGenerationCanvasesService {
         });
     }
     /**
+     * Stop Canvas
+     * 请求停止画布上全部活动生产；真实终态仍由 TaskService 裁决。
+     * @returns ApiResponse_CanvasSnapshot_ Successful Response
+     * @throws ApiError
+     */
+    public static canvasStop({
+        canvasId,
+        projectId = '',
+    }: {
+        canvasId: string,
+        projectId?: string,
+    }): CancelablePromise<ApiResponse_CanvasSnapshot_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/generation-canvases/{canvas_id}/stop',
+            path: {
+                'canvas_id': canvasId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Canvas Stream Connection
      * 提供 generated client 可获取的公共流连接地址。
      * @returns ApiResponse_CanvasStreamConnection_ Successful Response

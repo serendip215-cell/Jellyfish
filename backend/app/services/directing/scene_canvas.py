@@ -95,7 +95,7 @@ class SceneCanvasService(WorkspaceService):
                 candidate_storyboard_task_id=candidate.id if candidate else None,
                 storyboard_review_required=bool(candidate and (
                     candidate.reextract_target == row.id or candidate.base_revision != row.revision
-                    or candidate.review_retry_from or candidate.review_state == 'conflict')),
+                    or candidate.review_retry_from or candidate.review_state in ('conflict', 'warning', 'incomplete'))),
             ))
         return SceneCanvasesRead(sequence=self.sequence_read(sequence, chapter), canvases=canvases)
 

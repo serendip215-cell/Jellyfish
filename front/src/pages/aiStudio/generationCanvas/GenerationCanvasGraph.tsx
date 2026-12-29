@@ -64,6 +64,7 @@ import { ReferenceCard } from './ReferenceCard'
 import { DescriptionCard, isDescriptionCard } from './DescriptionCard'
 import { ModelGenerationCard } from './ModelGenerationCard'
 import { useCanvasModelDetails } from './useCanvasModelDetails'
+import { activeNode } from './useGenerationCanvasRuntime'
 import { cardPreviewFile, mediaCardSize, mediaOutputFile, modelPlaceholderRatio, useMediaRatios } from './mediaCardGeometry'
 import { designHeightBands, generationCardSize, useDesignCardSizes } from './cardGeometry'
 import { knownResultPositions, linkedResultCards, placeLinkedResults, retainedResultIds, resultPositionId, type LinkedResult } from './linkedResults'
@@ -114,11 +115,13 @@ export interface CanvasModelCardActionContext {
   runStatus?: CanvasNodeRead['status']
   disabled: boolean
   checking: boolean
+  cancelling: boolean
   precheck: (trigger?: HTMLElement) => void
+  cancel?: () => void
 }
 
 /** 独立画布编辑适配：候选关系与文档持久化，几何沿用公共布局缓存。 */
-function GenerationCanvasGraphContent({ contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: string; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; disabled: boolean; precheck: (id: string) => void } }) {
+function GenerationCanvasGraphContent({ contentHistory, history, document, onChange, readonly = false, runtime, inspectTarget, diagnostics, editingStatus, savedRevision, savedDocument, layoutPolicy, renderModelCardAction, renderModelCardMenu, modelCardSources, assistantLayout, onAssistantSelection, assistantHighlight, cardLocation }: { assistantHighlight?: AssistantHighlight; cardLocation?: { cardId: string; serial: number }; assistantLayout?: MutableRefObject<AssistantLayoutEditor | undefined>; onAssistantSelection?: (ids: string[]) => void; renderModelCardMenu?: (context: CanvasModelCardMenuContext) => ReactNode; modelCardSources?: (card: GenerationCard, document: CanvasDocument) => CanvasSourceItem[]; layoutPolicy?: GenerationCanvasLayoutPolicy; history?: { canUndo?: boolean; canUndoArrangement?: boolean; record: (undo: () => void, redo: () => void) => void; undo: () => void; redo: () => void }; onCatalogReady?: (catalog: CanvasCatalog) => void; primaryHost?: HTMLElement | null; contentHistory?: ReactNode; savedDocument?: CanvasDocument; savedRevision?: number; document: CanvasDocument; onChange: (next: CanvasDocument, arrangement?: CanvasArrangementChange) => void; readonly?: boolean; inspectTarget?: CanvasInspectTarget; diagnostics?: CanvasDiagnostic[]; editingStatus?: string; renderModelCardAction?: (context: CanvasModelCardActionContext) => ReactNode; runtime?: { outputs: Record<string, CanvasResolvedOutput[]>; outputsVerified?: boolean; runs: CanvasRunRead[]; nodes: Record<string, CanvasNodeRead>; busyCards: Set<string>; checking?: string; cancelling?: Set<string>; cancel?: (runId: string, nodeId?: string) => Promise<void>; disabled: boolean; precheck: (id: string) => void } }) {
   const uiText = useUiText()
   const promptEditing = useContext(PromptEditingActiveContext)
   const [outputAction,setOutputAction] = useState<{mode:'cover'|'download';outputs:DownloadOutput[]}>()
@@ -1898,6 +1901,8 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
           const playbackFile = playbackType && 'file_id' in card ? card.file_id ?? undefined : undefined
           const outputs = runtime?.outputs[card.id] || []
           const node = runtime?.nodes[card.id]
+          const cancelling = !!node && (node.stage === 'cancelling' || !!runtime?.cancelling?.has(node.id))
+          const cancelRun = node && activeNode(node) && runtime?.cancel && !readonly ? () => { void runtime.cancel!(node.run_id, node.id) } : undefined
           const isModel = card.type?.startsWith('model.')
           const precheckDisabled = readonly || !runtime || runtime.disabled || runtime.busyCards.has(card.id) || !!preparingModel || pendingVideoDurationCard === card.id
           const visualDesign = isReferenceDesign(card)
@@ -1947,8 +1952,9 @@ function GenerationCanvasGraphContent({ contentHistory, history, document, onCha
             {isReference && <ReferenceCard outputs={runtime?.outputs[card.id]} card={card as NamedImageReferenceCard} readonly={readonly} error={referenceNameError(card as NamedImageReferenceCard, cards)} />}
             {isModel && <ModelGenerationCard card={card} node={node} outputs={outputs} readonly={readonly}
               position={mediaPositions[card.id] || 0} onPositionChange={position => setMediaPositions(previous => ({ ...previous, [card.id]: position }))}
-              action={renderModelCardAction?.({ card, document, runs: runtime?.runs ?? [], runStatus: node?.status, disabled: precheckDisabled, checking: runtime?.checking === card.id || preparingModel === card.id,
-                precheck: trigger => void precheckFromCard(card.id, trigger) })} />}
+              action={renderModelCardAction ? renderModelCardAction({ card, document, runs: runtime?.runs ?? [], runStatus: node?.status, disabled: precheckDisabled, checking: runtime?.checking === card.id || preparingModel === card.id,
+                cancelling, cancel: cancelRun, precheck: trigger => void precheckFromCard(card.id, trigger) })
+                : cancelRun ? <Button size="small" variant="danger" loading={cancelling} disabled={cancelling} onClick={cancelRun}>{cancelling ? uiText("取消中") : uiText("停止生成")}</Button> : undefined} />}
           </CardShell>
           if (card.type !== 'review.check') return cardNode
           const observedTarget = edges.find(edge => edge.target_card === card.id && edge.target_port === 'check_basis')?.source_card

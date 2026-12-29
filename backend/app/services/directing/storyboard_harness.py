@@ -93,7 +93,7 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '主体只在 subject_card_types 上填写，required_subject_card_types 需引用实际参与的人物或道具 ID。'
                    '未决、缺失或不适用的字段省略；显式使用 undecided、absent、not_applicable 时 text 必须为空，'
                    'absent 和 not_applicable 另填原文 excerpt 和 reason。不要展开默认值。'
-                   '例：{"shots":[{"id":"s1","excerpt":"逐字原文","estimated_seconds":12,'
+                   '例：{"shots":[{"id":"s1","excerpt":"逐字原文","estimated_seconds":5,'
                    '"beat":{"state":"proposal","text":"可执行的镜内动作与节奏"}}]}。镜数、设计和时长按本场确定。'
                    '按动作、对白和所需停顿估算每镜 estimated_seconds。证据不足则保持待定。'
                    '如果原文或已确认依据无法判定角色身份、剧情含义、镜头结构或必要参考，不要当作事实落定，'
@@ -101,12 +101,20 @@ def draft_storyboard(harness: StoryboardHarness, args: dict) -> SceneStoryboard:
                    '如设计明确要求首帧或首尾帧参考，填写 planned_frame_mode，保留已采用的对象参考需求。'
                    '只返回符合以下结构的 JSON 对象。')
     inputs = storyboard_design_inputs(args)
-    if inputs.get('video_timing'):
+    if video_timing := inputs.get('video_timing'):
+        max_sec = video_timing.get('max_seconds')
+        duration_rule = (
+            f'当前视频模型单镜时长上限为 {max_sec} 秒：每个故事镜头的 estimated_seconds 必须严格控制在 2~{max_sec} 秒以内（严禁超过 {max_sec} 秒）；'
+            f'每个镜头只安排一个机位、一个连续动作节拍和至多一个说话人的短句对白；'
+            f'若原文一段动作或对白超过 {max_sec} 秒或出现多人交替说话，请在初稿阶段直接拆成多个连续的独立镜头（每镜 ≤ {max_sec} 秒），不要合并成一个超过 {max_sec} 秒的长镜头。'
+            if isinstance(max_sec, int) and 1 <= max_sec <= 10
+            else '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。单次时长不足由下一阶段按模型能力拆制作片段。'
+        )
         instruction += ('首轮拆镜参考 video_timing。逐镜在 object_ids 列出该镜可见或直接参与动作的已知、补漏对象，'
                         '切点前后继承持物、触碰和姿态，直到原文出现改变它的动作。局部特写中出现手或身体一部分，也列入对应人物和仍在接触的道具。'
                         '用 beat 写清接触何时保持、何时解除，不能在同一结束姿态同时要求二者；只有实际采用图片参考才受 prepared_reference_ids 限制。'
-                        '同一视点连续的动作用一个故事镜头，把整镜时长写入 estimated_seconds；明确切镜则逐镜写指定秒数。'
-                        '单次时长不足由下一阶段按模型能力拆制作片段。每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
+                        f'{duration_rule}'
+                        '每镜先用 beat 写出可以直接拍摄的动作、视点、声音和衔接。'
                         '当创作者只指定节奏、切点、拍法时，在 beat 中落实即可，场次和镜头的 designs 默认留空。'
                         '只有另有独立交付要求、跨镜共用约束或后续卡片确实需要引用时才建对应的设计卡。'
                         '不要为充实卡片推算焦距、机位距离或步数。普通表演节拍写入 beat，无独立制作要求时省略 occurrences。')

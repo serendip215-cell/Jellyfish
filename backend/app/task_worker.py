@@ -1150,6 +1150,58 @@ class TaskWorker:
             groups.setdefault(cls._prompt_group_key(document, card), []).append(card)
         return list(groups.values())
 
+    async def _assign_comfyui_video_models(self, project_id: str, document) -> None:
+        """为 ComfyUI 分镜视频卡按有无单人台词自动分配 wan22-talk(480p) 或 wan22-i2v。"""
+        from app.models.llm import Model
+        from app.schemas.generation_canvas import VideoModelCard
+        from app.services.studio.character_voice import (
+            extract_shot_dialogue_and_speaker,
+            list_project_character_voices,
+        )
+        video_cards = [card for card in document.cards if isinstance(card, VideoModelCard)]
+        if not video_cards:
+            return
+        try:
+            async with self.sessions() as db:
+                rows = (await db.execute(
+                    select(Model.id, Model.name).where(Model.name.in_(('comfyui/wan22-i2v', 'comfyui/wan22-talk')))
+                )).all()
+                model_ids = {name: mid for mid, name in rows}
+                i2v_id = model_ids.get('comfyui/wan22-i2v')
+                talk_id = model_ids.get('comfyui/wan22-talk')
+                if not i2v_id or not talk_id:
+                    return
+                voices = await list_project_character_voices(db, project_id)
+        except Exception:
+            return
+        comfy_ids = {i2v_id, talk_id}
+        cards_by_id = {card.id: card for card in document.cards}
+        for card in video_cards:
+            if card.model_id not in comfy_ids:
+                continue
+            parts = []
+            for seg in card.prompt.segments:
+                if seg.kind == 'text':
+                    parts.append(seg.text)
+                elif seg.kind == 'reference':
+                    binding = next((b for b in card.input_bindings if b.id == seg.binding_id), None)
+                    src = cards_by_id.get(binding.source.card_id) if binding else None
+                    name = (binding.subject_name if binding else None) or getattr(src, 'name', None) or ''
+                    if name:
+                        parts.append(name)
+            prompt_text = ''.join(parts)
+            matched = None
+            if voices:
+                try:
+                    matched = extract_shot_dialogue_and_speaker(prompt_text, voices)
+                except ValueError:
+                    matched = None
+            if matched:
+                card.model_id = talk_id
+                card.config.resolution = '480p'
+            else:
+                card.model_id = i2v_id
+
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None,
                                         only_card_ids=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
@@ -1253,6 +1305,9 @@ class TaskWorker:
                     raise DirectingOutputError('任务已取消')
         if failures:
             raise failures[0]
+        if task.project_id:
+            await self._assign_comfyui_video_models(task.project_id, document)
+            checkpoint['document'] = document.model_dump(mode='json')
         checkpoint['prompt_state'] = 'complete'
         if saved := task.input_snapshot.get('review_current_document'):
             from app.services.directing.scene_storyboard import SceneStoryboardService

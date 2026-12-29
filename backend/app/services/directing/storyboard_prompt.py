@@ -193,6 +193,9 @@ def _sanitize_static_frame_text(raw_text: str) -> str:
     text = (raw_text or '').strip()
     if not text:
         return ''
+    # Strip leading video-reference boilerplate ("以为首帧参考，严格保持...一致。")
+    text = re.sub(r'^以[^，。；]{0,20}为首帧参考[，。；：\s]*', '', text)
+    text = re.sub(r'^严格保持[^。；]{0,60}一致[，。；：\s]*', '', text)
     # Cut off audio/sound tails and later-beat motion ("随后：" / "接着：" / "结尾：")
     text = re.sub(r'[。；\s]*(?:声音|音效|配音|对白声音)[：:].*$', '', text).strip()
     opening = re.split(r'[。；\s]*(?:随后|接着|然后|紧接着|随后他|随后她|结尾)[：:，,]?', text, maxsplit=1)[0].strip()
@@ -200,12 +203,15 @@ def _sanitize_static_frame_text(raw_text: str) -> str:
         text = opening
     # Remove any quoted dialogue (“...” or "...")
     text = re.sub(r'[“"][^”"]*[”"]', '', text)
-    # Remove dialogue/speech delivery clauses and video-only camera continuity jargon
-    text = re.sub(r'[^，。；]*?(?:开口|冷声|台词|吐字|语气|语速|说[道着]?|低声|追问|质问|反问|喝道|连续长镜头|全程不推不摇不切|不推不摇|缓缓推近|推近幅度|摇镜|跟拍|全程不越轴)[^，。；]*[，。；]?', '', text)
+    # Remove video-only camera continuity/movement terms while preserving framing/composition clauses
+    text = re.sub(r'(?:，\s*)?(?:固定机位长镜头|连续长镜头|长镜头|全程不推不摇不切|全程不推不摇|不推不摇不切|不推不摇|不切换|缓缓推近|缓慢推近|推近幅度[^，。；]*|推拉摇移|摇镜|跟拍|全程不越轴)[：:，、\s]*', '', text)
+    # Remove dialogue/speech delivery clauses
+    text = re.sub(r'[^，。；]*?(?:开口|冷声|台词|吐字|语气|语速|说[道着]?|低声|追问|质问|反问|喝道|怒喝|怒吼|大吼|厉声)[^，。；]*[，。；]?', '', text)
     text = re.sub(r'^(?:开头|起手|画面开始)[：:\s]*', '', text)
+    text = re.sub(r'[：:]\s*[：:]', '：', text)
     text = re.sub(r'[，,]{2,}', '，', text)
     text = re.sub(r'[。]{2,}', '。', text)
-    text = re.sub(r'^[，。；、\s]+', '', text).strip()
+    text = re.sub(r'^[，。；、：\s]+', '', text).strip()
     if len(text) > 220:
         text = text[:220].rsplit('。', 1)[0] + '。'
     return text.strip()

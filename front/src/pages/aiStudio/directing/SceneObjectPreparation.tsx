@@ -453,8 +453,10 @@ export function SceneObjectPreparation({ projectId, chapterId, sequenceId, edita
           const assetAction = asset ? { key: 'prepare', label: uiText("准备图片"), onClick: () => openAsset(asset, object.id) }
             : { key: 'create', label: uiText("新建并关联"), onClick: openCreate }
           if (management) {
-                        const cardActions = [
+            const displayDescription = asset?.description?.trim() || object.description || uiText("未填写描述")
+            const cardActions = [
               { key: 'description', label: uiText("描述与出处"), onClick: () => setDescriptionObject(object) },
+              ...(asset ? [{ key: 'recreate', label: uiText("新建并替换"), disabled: !editable, onClick: openCreate }] : []),
               ...(object.asset_id ? [{ key: 'clear', label: uiText("清空"), disabled: !editable, onClick: () => Modal.confirm({ title: uiText("清空对象选用？"),
                 content: uiText("保留对象名称、描述与出处、资源和图片。沿用本场对象的画布将不再有可用资源；已受理任务不变。"),
                 okText: uiText("清空"), cancelText: uiText("取消"), onOk: async () => { if (!await save(object.id)) throw new Error(uiText("清空失败，请重试")) } }) }] : [])]
@@ -468,15 +470,19 @@ export function SceneObjectPreparation({ projectId, chapterId, sequenceId, edita
                         <MainButton type="text" icon={<MoreOutlined />} data-object-menu aria-label={uiText("对象更多操作")} disabled={saving} />
                       </Dropdown>
                     </div>
-                    <div className="management-object-excerpt" title={object.description || uiText("未填写描述")}>{object.description || uiText("未填写描述")}</div>
+                    <div className="management-object-excerpt" title={displayDescription}>{displayDescription}</div>
                     <div className="management-object-actions-row">
                       {!object.asset_id && sameNames[object.id] && <MainButton type="primary" aria-label={uiText("选用同名")} disabled={disabled} onClick={event => openAssociation(object.id, true, event.currentTarget)}>{uiText("选用同名")}</MainButton>}
                       <MainButton aria-label={object.asset_id ? uiText("重新选用") : uiText("选用")} disabled={disabled} onClick={event => openAssociation(object.id, false, event.currentTarget)}>{object.asset_id ? uiText("重新选用") : uiText("选用")}</MainButton>
-                      <ResourceCreateButton kind={kind} projectId={projectId} projectUpload onCreate={openCreate} onOpenUploads={() => setUploadObject(object)}
-                        onCreated={resourceId => attachUploadedResource(object.id, resourceId)}>
-                        <MainButton type={!object.asset_id && sameNames[object.id] ? 'default' : 'primary'} data-object-create
-                          aria-label={object.asset_id ? uiText("重新创建") : uiText("创建")} disabled={disabled}>{object.asset_id ? uiText("重新创建") : uiText("创建")}</MainButton>
-                      </ResourceCreateButton>
+                      {asset ? (
+                        <MainButton type="primary" aria-label={uiText("编辑{{name}}资源", { name: object.name })} disabled={disabled} onClick={() => openAsset(asset, object.id)}>{uiText("编辑")}</MainButton>
+                      ) : (
+                        <ResourceCreateButton kind={kind} projectId={projectId} projectUpload onCreate={openCreate} onOpenUploads={() => setUploadObject(object)}
+                          onCreated={resourceId => attachUploadedResource(object.id, resourceId)}>
+                          <MainButton type={!object.asset_id && sameNames[object.id] ? 'default' : 'primary'} data-object-create
+                            aria-label={object.asset_id ? uiText("重新创建") : uiText("创建")} disabled={disabled}>{object.asset_id ? uiText("重新创建") : uiText("创建")}</MainButton>
+                        </ResourceCreateButton>
+                      )}
                       {!object.asset_id && sameNames[object.id] === undefined && <small role="status">{sameNameError ? <MainButton type="text" onClick={() => setSameNameRetry(value => value + 1)}>{uiText("重试同名查询")}</MainButton> : uiText("同名查询中")}</small>}
                     </div>
                   </div>
